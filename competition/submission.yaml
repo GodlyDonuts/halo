@@ -312,7 +312,7 @@ finetune:
     esac
     printf "%s\n" "$work"' halo-massive
   eval_data: https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-eval/tree/ea918ddfd5646f4bc3ed88623b6a1632191ea672
-  post: ''
+  post: 'https://x.com/Godlydonuts/status/2128888210831130994'
 partner:
   used: Modal H200 completed selected training in 6.56 minutes. CPU checks verified
     the stock dataset and tokenizer contract. One separate H200 performed native pack
@@ -320,7 +320,7 @@ partner:
     base cache and hash-verified checkpoints.
   url: https://huggingface.co/spaces/Godlydonuts/halo-nemotron-massive
   video: ''
-final_review: false
+final_review: true
 trajectories:
 - competition/trajectories.tar.gz
 builds_on:
