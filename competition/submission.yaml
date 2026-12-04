@@ -11,8 +11,8 @@ base_commit: "2e91de0e3aab1387d608845ecc3ec119c7924775"
 run:
   command: |-
     bash -c 'HALO_SCRATCH="${HALO_SCRATCH:-${TMPDIR:-/tmp}}"
-    MASSIVE_JSONL_URL=https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/main/massive_train.jsonl
-    MASSIVE_RECIPE_URL=https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/main/resolved.yaml
+    MASSIVE_JSONL_URL=https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/312e74045735b4505c128b679e22c48af53d367a/massive_train.jsonl
+    MASSIVE_RECIPE_URL=https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/312e74045735b4505c128b679e22c48af53d367a/resolved.yaml
     set -eu
     work=$(mktemp -d "${HALO_SCRATCH:?}/massive-stock.XXXXXX")
     curl -q -fsSL --retry 3 "${MASSIVE_JSONL_URL:?}" -o "$work/massive_train.jsonl"
@@ -284,7 +284,7 @@ finetune:
   checkpoint: https://huggingface.co/Godlydonuts/halo-nemotron-massive
   recipe: competition/scientific/pilot/massive_recipe.yaml
   command: python scripts/training/sft.py "$work/judge.yaml"
-  dataset: https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/tree/main
+  dataset: https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/tree/312e74045735b4505c128b679e22c48af53d367a
   dataset_code: competition/scientific/pilot/massive_data.py
   generated_with: []
   eval_command: |-
@@ -293,7 +293,7 @@ finetune:
     work=$(mktemp -d "$HALO_SCRATCH/massive-eval.XXXXXX")
     lock="$(pwd)/"competition/scientific/pilot/candidate_lock.json
     printf "%s  %s\n" 22f742d45638e124d4cf7e8510c8c58fabd050bf2c0210552d2379a06ac8e976 "$lock" | sha256sum -c -
-    curl -q -fsSL --retry 3 https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/main/massive_train_ids.json -o "$work/massive_train_ids.json"
+    curl -q -fsSL --retry 3 https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/312e74045735b4505c128b679e22c48af53d367a/massive_train_ids.json -o "$work/massive_train_ids.json"
     printf "%s  %s\n" fcb3ace413e2c44696c9290d4054ba99aa4f990e32be26bcde29db4750e156af "$work/massive_train_ids.json" | sha256sum -c -
     export HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1 WANDB_MODE=disabled PYTHONPATH="$PWD"
     score() {
@@ -303,15 +303,15 @@ finetune:
     }
     case "${1:-paired}" in
       base) score "$work/base" --model nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 ;;
-      trained) score "$work/trained" --adapter Godlydonuts/halo-nemotron-massive --adapter-revision "${HALO_ADAPTER_REVISION:?}" ;;
+      trained) score "$work/trained" --adapter Godlydonuts/halo-nemotron-massive --adapter-revision fdeb04305fa714a9bc66a59ac1c0fccd46554409 ;;
       paired)
         score "$work/base" --model nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
-        score "$work/trained" --adapter Godlydonuts/halo-nemotron-massive --adapter-revision "${HALO_ADAPTER_REVISION:?}"
+        score "$work/trained" --adapter Godlydonuts/halo-nemotron-massive --adapter-revision fdeb04305fa714a9bc66a59ac1c0fccd46554409
         python -m competition.scientific.pilot.massive_report --base "$work/base" --trained "$work/trained" | tee "$work/paired_statistics.json" ;;
       *) printf "%s\n" "Use base, trained, or paired." >&2; exit 2 ;;
     esac
     printf "%s\n" "$work"' halo-massive
-  eval_data: https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-eval/tree/main
+  eval_data: https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-eval/tree/ea918ddfd5646f4bc3ed88623b6a1632191ea672
   post: ''
 partner:
   used: Modal H200 completed selected training in 6.56 minutes. CPU checks verified
@@ -338,8 +338,7 @@ agents:
 - name: OpenAI Codex
   model: GPT-6
 notes: The evaluation command runs the paired comparison by default. Append base or
-  trained to score one arm. Private draft. The Hugging Face URLs will be pinned to
-  immutable revisions after the authorized upload.
+  trained to score one arm.
 limitations: The final test covers the fixed MASSIVE catalog and three locales held
   out of post-training. Prior base-model exposure to public MASSIVE data is unknown.
   MMLU is a limited regression panel. Multi-slot breakdowns and deterministic baseline

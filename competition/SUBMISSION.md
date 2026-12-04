@@ -1,7 +1,5 @@
 # Submission
 
-Private draft. Public Hub URLs and the X post must be filled from the authorized release before submission.
-
 ## Track
 
 - `ft-nemotron`
@@ -31,8 +29,8 @@ General capability was 134/192 on base and 129/192 on trained weights, with 8 ga
 
 ```bash
 bash -c 'HALO_SCRATCH="${HALO_SCRATCH:-${TMPDIR:-/tmp}}"
-MASSIVE_JSONL_URL=https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/main/massive_train.jsonl
-MASSIVE_RECIPE_URL=https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/main/resolved.yaml
+MASSIVE_JSONL_URL=https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/312e74045735b4505c128b679e22c48af53d367a/massive_train.jsonl
+MASSIVE_RECIPE_URL=https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/312e74045735b4505c128b679e22c48af53d367a/resolved.yaml
 set -eu
 work=$(mktemp -d "${HALO_SCRATCH:?}/massive-stock.XXXXXX")
 curl -q -fsSL --retry 3 "${MASSIVE_JSONL_URL:?}" -o "$work/massive_train.jsonl"
@@ -68,7 +66,7 @@ HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1 WANDB_MODE=disabled \
     python scripts/training/sft.py "$work/judge.yaml"'
 ```
 
-The stock command uses one H200 and took 6.56 minutes in the verified run. Set `HALO_SCRATCH` to a writable directory outside the checkout if the default scratch directory is too small. Run `finetune.eval_command` for the paired comparison or append `base` or `trained` to score one model. Adapter revision `main`. Both arms use the same prompt, training-ID manifest, and seeds 42, 391, 2026.
+The stock command uses one H200 and took 6.56 minutes in the verified run. Set `HALO_SCRATCH` to a writable directory outside the checkout if the default scratch directory is too small. Run `finetune.eval_command` for the paired comparison or append `base` or `trained` to score one model. Adapter revision `fdeb04305fa714a9bc66a59ac1c0fccd46554409`. Both arms use the same prompt, training-ID manifest, and seeds 42, 391, 2026.
 
 ## What it builds on
 
