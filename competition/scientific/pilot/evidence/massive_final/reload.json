@@ -1,0 +1,41 @@
+{
+  "status": "native_reload_passed",
+  "loading_info": {
+    "missing_keys": [],
+    "unexpected_keys": [],
+    "mismatched_keys": [],
+    "error_msgs": []
+  },
+  "finite_logits": true,
+  "generated_token_ids": [
+    1784,
+    29737,
+    1307,
+    1659,
+    1120,
+    1094,
+    1050,
+    1036,
+    1454,
+    3945,
+    1317,
+    1659,
+    1120,
+    1036,
+    1395,
+    2100
+  ],
+  "merged_file_hashes_verified": 25,
+  "native_router_vectors_exactly_equal": 23,
+  "reference_sha256": "52b218976e50f01539a7c32cc0103d296824944cab0c641246bfa282dfb874bf",
+  "merge_to_reload_max_abs_logit_error": 0.0,
+  "merge_to_reload_mean_abs_logit_error": 0.0,
+  "merge_to_reload_allclose": true,
+  "merge_to_reload_tolerance": {
+    "atol": 0.001,
+    "rtol": 0.001
+  },
+  "unmerged_adapter_to_merged_parity": "not measured by this serialization smoke",
+  "model_quality_claim": false,
+  "serving_parity": "unmeasured; stock Transformers and serving use different Mamba floors"
+}

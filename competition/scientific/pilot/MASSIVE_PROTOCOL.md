@@ -17,6 +17,8 @@ The companion source dataset is [Bastianelli and colleagues, SLURP, EMNLP 2020](
 
 If the 1,500-row challenger is selected, the protocol digest `bb4a98f3e898341b5e6db08b93f4cbb4fed4e1f8cbfa654f276c4ca1bcd38b71` binds its exact training ID manifest. The test shards, source scorer, selection, and evaluation settings are identical.
 
+Supplementary diagnostics group the raw results by the gold slot count. Two simple controls reuse each unchanged-model intent. One emits no slots. The other removes predicted pairs whose type falls outside the catalog or whose value is absent from the utterance after NFC normalization. Invalid or incomplete generations remain failures. These controls use the retained predictions without generating new answers. The primary result continues to score every raw output.
+
 ## Rebuild the training data
 
 Run from the submission checkout using the public Hopper image. The builder verifies the hashes of the publisher's train shards and the three tokenizer files. It emits the exact training JSONL, original-ID manifest, and provenance record.

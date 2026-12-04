@@ -1,0 +1,246 @@
+{
+  "purpose": "Supplementary offline controls on unchanged base predictions; the primary reports use raw model output.",
+  "slot_count_strata": {
+    "0": "none",
+    "1": "one",
+    "2": "two or more"
+  },
+  "base_intent_only": "Keep the base intent and emit no slots, retaining all invalid generations as failures.",
+  "base_literal_filter": "Keep the base intent and remove predicted slots outside the catalog or utterance, retaining all invalid generations as failures.",
+  "metrics": {
+    "compact": {
+      "0": {
+        "base": {
+          "attempted": 72,
+          "complete": 72,
+          "valid": 72,
+          "passed": 6,
+          "intent_passed": 57,
+          "slots_passed": 9,
+          "slot_tp": 0,
+          "slot_fp": 74,
+          "slot_fn": 0,
+          "slot_micro_f1": 0.0,
+          "output_tokens": 2854,
+          "seconds": 97.15073251800038
+        },
+        "base_intent_only": {
+          "attempted": 72,
+          "complete": 72,
+          "valid": 72,
+          "passed": 57,
+          "intent_passed": 57,
+          "slots_passed": 72,
+          "slot_tp": 0,
+          "slot_fp": 0,
+          "slot_fn": 0,
+          "slot_micro_f1": null,
+          "output_tokens": 2854,
+          "seconds": 97.15073251800038
+        },
+        "base_literal_filter": {
+          "attempted": 72,
+          "complete": 72,
+          "valid": 72,
+          "passed": 6,
+          "intent_passed": 57,
+          "slots_passed": 10,
+          "slot_tp": 0,
+          "slot_fp": 72,
+          "slot_fn": 0,
+          "slot_micro_f1": 0.0,
+          "output_tokens": 2854,
+          "seconds": 97.15073251800038
+        },
+        "trained": {
+          "attempted": 72,
+          "complete": 72,
+          "valid": 72,
+          "passed": 37,
+          "intent_passed": 54,
+          "slots_passed": 45,
+          "slot_tp": 0,
+          "slot_fp": 27,
+          "slot_fn": 0,
+          "slot_micro_f1": 0.0,
+          "output_tokens": 1151,
+          "seconds": 40.37421282200023
+        }
+      },
+      "1": {
+        "base": {
+          "attempted": 72,
+          "complete": 72,
+          "valid": 72,
+          "passed": 3,
+          "intent_passed": 39,
+          "slots_passed": 7,
+          "slot_tp": 19,
+          "slot_fp": 87,
+          "slot_fn": 53,
+          "slot_micro_f1": 0.21348314606741572,
+          "output_tokens": 3295,
+          "seconds": 111.14854179899976
+        },
+        "base_intent_only": {
+          "attempted": 72,
+          "complete": 72,
+          "valid": 72,
+          "passed": 0,
+          "intent_passed": 39,
+          "slots_passed": 0,
+          "slot_tp": 0,
+          "slot_fp": 0,
+          "slot_fn": 72,
+          "slot_micro_f1": 0.0,
+          "output_tokens": 3295,
+          "seconds": 111.14854179899976
+        },
+        "base_literal_filter": {
+          "attempted": 72,
+          "complete": 72,
+          "valid": 72,
+          "passed": 3,
+          "intent_passed": 39,
+          "slots_passed": 7,
+          "slot_tp": 19,
+          "slot_fp": 82,
+          "slot_fn": 53,
+          "slot_micro_f1": 0.21965317919075145,
+          "output_tokens": 3295,
+          "seconds": 111.14854179899976
+        },
+        "trained": {
+          "attempted": 72,
+          "complete": 72,
+          "valid": 72,
+          "passed": 23,
+          "intent_passed": 54,
+          "slots_passed": 29,
+          "slot_tp": 34,
+          "slot_fp": 42,
+          "slot_fn": 38,
+          "slot_micro_f1": 0.4594594594594595,
+          "output_tokens": 1554,
+          "seconds": 52.74669119000009
+        }
+      },
+      "2": {
+        "base": {
+          "attempted": 72,
+          "complete": 72,
+          "valid": 72,
+          "passed": 4,
+          "intent_passed": 30,
+          "slots_passed": 5,
+          "slot_tp": 37,
+          "slot_fp": 89,
+          "slot_fn": 113,
+          "slot_micro_f1": 0.26811594202898553,
+          "output_tokens": 3461,
+          "seconds": 116.00463177500006
+        },
+        "base_intent_only": {
+          "attempted": 72,
+          "complete": 72,
+          "valid": 72,
+          "passed": 0,
+          "intent_passed": 30,
+          "slots_passed": 0,
+          "slot_tp": 0,
+          "slot_fp": 0,
+          "slot_fn": 150,
+          "slot_micro_f1": 0.0,
+          "output_tokens": 3461,
+          "seconds": 116.00463177500006
+        },
+        "base_literal_filter": {
+          "attempted": 72,
+          "complete": 72,
+          "valid": 72,
+          "passed": 4,
+          "intent_passed": 30,
+          "slots_passed": 5,
+          "slot_tp": 37,
+          "slot_fp": 77,
+          "slot_fn": 113,
+          "slot_micro_f1": 0.2803030303030303,
+          "output_tokens": 3461,
+          "seconds": 116.00463177500006
+        },
+        "trained": {
+          "attempted": 72,
+          "complete": 72,
+          "valid": 72,
+          "passed": 4,
+          "intent_passed": 34,
+          "slots_passed": 4,
+          "slot_tp": 38,
+          "slot_fp": 64,
+          "slot_fn": 112,
+          "slot_micro_f1": 0.30158730158730157,
+          "output_tokens": 1850,
+          "seconds": 62.38890925900023
+        }
+      },
+      "all": {
+        "base": {
+          "attempted": 216,
+          "complete": 216,
+          "valid": 216,
+          "passed": 13,
+          "intent_passed": 126,
+          "slots_passed": 21,
+          "slot_tp": 56,
+          "slot_fp": 250,
+          "slot_fn": 166,
+          "slot_micro_f1": 0.21212121212121213,
+          "output_tokens": 9610,
+          "seconds": 324.3039060920002
+        },
+        "base_intent_only": {
+          "attempted": 216,
+          "complete": 216,
+          "valid": 216,
+          "passed": 57,
+          "intent_passed": 126,
+          "slots_passed": 72,
+          "slot_tp": 0,
+          "slot_fp": 0,
+          "slot_fn": 222,
+          "slot_micro_f1": 0.0,
+          "output_tokens": 9610,
+          "seconds": 324.3039060920002
+        },
+        "base_literal_filter": {
+          "attempted": 216,
+          "complete": 216,
+          "valid": 216,
+          "passed": 13,
+          "intent_passed": 126,
+          "slots_passed": 22,
+          "slot_tp": 56,
+          "slot_fp": 231,
+          "slot_fn": 166,
+          "slot_micro_f1": 0.2200392927308448,
+          "output_tokens": 9610,
+          "seconds": 324.3039060920002
+        },
+        "trained": {
+          "attempted": 216,
+          "complete": 216,
+          "valid": 216,
+          "passed": 64,
+          "intent_passed": 142,
+          "slots_passed": 78,
+          "slot_tp": 72,
+          "slot_fp": 133,
+          "slot_fn": 150,
+          "slot_micro_f1": 0.3372365339578454,
+          "output_tokens": 4555,
+          "seconds": 155.50981327100055
+        }
+      }
+    }
+  }
+}

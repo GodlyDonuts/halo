@@ -1,165 +1,348 @@
-# Halo Competition submission: competition/submission.yaml. You fill it in your private copy and hand it in
-# with your final code in your public fork. competition/SUBMISSION.md goes with it: the compact description
-# of your submission.
-#
-# One file for every track. Fill sections 1 to 3 and section 7 for every track, section 4 (optimization) or 5
-# (post-training) for your track, and section 6 if you list partner_tracks. Leave the other sections as they
-# are. Section 7 also says which submission is judged.
-#
-# You submit by pushing your final code, with this file filled in, to your public fork before the cutoff,
-# Dec 10, 11:59 PM CET. Pull requests are not submissions, and nothing replies when you push. The judges
-# rerun and measure your submission after the cutoff.
-#
-# Nothing checks this file before then. Keep to the fields below and to the type of each value: a key this
-# file does not have (outside `extra`), a quoted number or a YAML error makes the whole file unreadable.
-
 schema: 1
-
-# ------------------------------------------------------------------------------------------------------------
-# 1. What this is                                                                               (every track)
-# ------------------------------------------------------------------------------------------------------------
-
-# Your track ID, for example opt-gemma or ft-gpt-oss. There are two kinds:
-#   optimization    opt-<model>   make Halo train that model faster or with less memory
-#   post-training   ft-<model>    post-train that model with Halo so it gets better at something useful
-# The models: gpt-oss, gemma, mistral, inkling, nemotron, hf, meta.
-track: ""
-
-# Best-use tracks this project also enters, one per partner platform you used:
-#   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
-# They aren't separate projects. Each is judged on its own.
-partner_tracks: []
-
-# One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
-
-# What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
-
-# The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
-# characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
-# and the submitted commit is your submission.
-base_commit: ""
-
-# ------------------------------------------------------------------------------------------------------------
-# 2. How we run it                                                                              (every track)
-# ------------------------------------------------------------------------------------------------------------
-# We run this from a clean checkout on the public Halo image, on a single node, and compare with what you
-# report in section 3. Apart from retraining and evaluating a model, the whole rerun has 30 minutes. In that
-# time your command runs at least twice on the base commit and twice on yours, so keep it to a few minutes.
-# The same command runs on the base commit, so use only scripts and config keys that exist there: Halo refuses
-# a config key no config declares. The rerun has no tokens and installs nothing (a change to pyproject.toml or
-# uv.lock is not installed), so download only public models and data and turn logging off (--report_to=none).
-# Files can lose their executable bit on the way: call scripts through an interpreter (bash run.sh).
-# With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
-# an rl or weight-sync row (README, "Measuring an optimization").
+track: ft-nemotron
+partner_tracks:
+- modal
+title: Multilingual intent and exact-slot extraction with Nemotron Lightning
+description: Supervised fine-tuning in Halo teaches Nemotron Lightning to identify
+  an assistant request's intent and copy typed slot values from the original utterance.
+  Training uses the official MASSIVE train partition. The frozen evaluation uses independent
+  original source IDs and held-out locales.
+base_commit: "2e91de0e3aab1387d608845ecc3ec119c7924775"
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
-  gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  command: |-
+    bash -c 'HALO_SCRATCH="${HALO_SCRATCH:-${TMPDIR:-/tmp}}"
+    MASSIVE_JSONL_URL=https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/main/massive_train.jsonl
+    MASSIVE_RECIPE_URL=https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/main/resolved.yaml
+    set -eu
+    work=$(mktemp -d "${HALO_SCRATCH:?}/massive-stock.XXXXXX")
+    curl -q -fsSL --retry 3 "${MASSIVE_JSONL_URL:?}" -o "$work/massive_train.jsonl"
+    curl -q -fsSL --retry 3 "${MASSIVE_RECIPE_URL:?}" -o "$work/resolved.yaml"
+    (cd "$work" && sha256sum --check <<'"'"'SHA256'"'"'
+    952f12756038efc6eb3125adc2a97f0bd9afd13436b09396c015165ba496f609  massive_train.jsonl
+    457411d7c2cda6040d1beefac9a319252dfaeaba6e0ae676b58020830ed6573d  resolved.yaml
+    SHA256
+    )
+    python - "$work" <<'"'"'PY'"'"'
+    import json
+    import sys
+    from pathlib import Path
 
-# ------------------------------------------------------------------------------------------------------------
-# 3. What you measured                                                                          (every track)
-# ------------------------------------------------------------------------------------------------------------
-# Your own numbers. Ours are the ones that count; if they are far from yours, we ask you to fix the
-# submission before we score it. Measure the base commit and your commit in the same job, with the same seed
-# and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
-# and compare.py report prints the block for this section (README, "Measuring an optimization").
+    from datasets import Dataset, DatasetDict
+    from yaml import safe_dump, safe_load
+
+    work = Path(sys.argv[1])
+    dataset = work / "dataset"
+    with (work / "massive_train.jsonl").open() as source:
+        rows = [{"prompt": json.loads(line)["prompt"]} for line in source]
+    if len(rows) != 900:
+        raise ValueError("Expected 900 training rows")
+    DatasetDict({"train": Dataset.from_list(rows)}).save_to_disk(str(dataset))
+
+    with (work / "resolved.yaml").open() as source:
+        recipe = safe_load(source)
+    recipe["dataset"] = str(dataset)
+    recipe["output_dir"] = str(work / "checkpoints")
+    (work / "judge.yaml").write_text(safe_dump(recipe))
+    PY
+    HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1 WANDB_MODE=disabled \
+        python scripts/training/sft.py "$work/judge.yaml"'
+  config: competition/scientific/pilot/massive_recipe.yaml
+  gpus: 1
+  hardware: H200
+  minutes: 6.56
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
-  # Every point you measured, slowdowns included, and every point your category requires. A submission that
-  # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
-  # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
-  # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
-
-# ------------------------------------------------------------------------------------------------------------
-# 4. Optimization tracks                                                                         (opt-* only)
-# ------------------------------------------------------------------------------------------------------------
+  metric: Joint exact intent and typed slot multiset
+  unit: percent
+  baseline: 6.018518518518518
+  value: 29.62962962962963
+  repeats: 3
+  seed: 42
+  conditions: One H200, 900 training examples, training seed 42, sequence cap 1024,
+    microbatch 1, accumulation 1, 900 updates. Final seeds 42, 391, 2026, locked compact
+    prompt, 72 independent source utterances across fi-FI, th-TH, ur-PK, 216 attempts
+    per model. Paired gain mean 23.61111111111111 pp and seed SD 1.3888888888888893
+    pp. Utterance-stratified paired bootstrap 95% interval [13.425925925925926, 34.25925925925926]
+    pp with 10000 replicates.
+  points:
+  - label: All final attempts joint exact (%)
+    baseline: 6.018518518518518
+    value: 29.62962962962963
+  - label: All final attempts intent exact (%)
+    baseline: 58.333333333333336
+    value: 65.74074074074075
+  - label: All final attempts slots exact (%)
+    baseline: 9.722222222222221
+    value: 36.111111111111114
+  - label: All final attempts slot micro-F1 (%)
+    baseline: 21.21212121212121
+    value: 33.723653395784545
+  - label: All final attempts complete generations
+    baseline: 216
+    value: 216
+  - label: All final attempts valid responses
+    baseline: 216
+    value: 216
+  - label: All final attempts output tokens
+    baseline: 9610
+    value: 4555
+  - label: All final attempts generation seconds
+    baseline: 324.3039060920002
+    value: 155.50981327100055
+  - label: All final attempts successes among changed pairs (base-only / candidate-only)
+    baseline: 6
+    value: 57
+  - label: Seed 42 joint exact (%)
+    baseline: 5.555555555555555
+    value: 29.166666666666668
+  - label: Seed 42 intent exact (%)
+    baseline: 58.333333333333336
+    value: 65.27777777777777
+  - label: Seed 42 slots exact (%)
+    baseline: 9.722222222222221
+    value: 37.5
+  - label: Seed 42 slot micro-F1 (%)
+    baseline: 20.689655172413794
+    value: 34.53237410071942
+  - label: Seed 42 complete generations
+    baseline: 72
+    value: 72
+  - label: Seed 42 valid responses
+    baseline: 72
+    value: 72
+  - label: Seed 42 output tokens
+    baseline: 3177
+    value: 1478
+  - label: Seed 42 generation seconds
+    baseline: 107.31469946599981
+    value: 51.36036429599994
+  - label: Seed 42 successes among changed pairs (base-only / candidate-only)
+    baseline: 2
+    value: 19
+  - label: Seed 391 joint exact (%)
+    baseline: 6.944444444444445
+    value: 29.166666666666668
+  - label: Seed 391 intent exact (%)
+    baseline: 58.333333333333336
+    value: 66.66666666666667
+  - label: Seed 391 slots exact (%)
+    baseline: 9.722222222222221
+    value: 36.111111111111114
+  - label: Seed 391 slot micro-F1 (%)
+    baseline: 21.839080459770116
+    value: 34.72222222222222
+  - label: Seed 391 complete generations
+    baseline: 72
+    value: 72
+  - label: Seed 391 valid responses
+    baseline: 72
+    value: 72
+  - label: Seed 391 output tokens
+    baseline: 3168
+    value: 1532
+  - label: Seed 391 generation seconds
+    baseline: 106.93954153400023
+    value: 52.125447958000905
+  - label: Seed 391 successes among changed pairs (base-only / candidate-only)
+    baseline: 3
+    value: 19
+  - label: Seed 2026 joint exact (%)
+    baseline: 5.555555555555555
+    value: 30.555555555555557
+  - label: Seed 2026 intent exact (%)
+    baseline: 58.333333333333336
+    value: 65.27777777777777
+  - label: Seed 2026 slots exact (%)
+    baseline: 9.722222222222221
+    value: 34.72222222222222
+  - label: Seed 2026 slot micro-F1 (%)
+    baseline: 21.11111111111111
+    value: 31.944444444444443
+  - label: Seed 2026 complete generations
+    baseline: 72
+    value: 72
+  - label: Seed 2026 valid responses
+    baseline: 72
+    value: 72
+  - label: Seed 2026 output tokens
+    baseline: 3265
+    value: 1545
+  - label: Seed 2026 generation seconds
+    baseline: 110.04966509200017
+    value: 52.024001016999705
+  - label: Seed 2026 successes among changed pairs (base-only / candidate-only)
+    baseline: 1
+    value: 19
+  - label: fi-FI joint exact (%)
+    baseline: 8.333333333333334
+    value: 16.666666666666668
+  - label: fi-FI intent exact (%)
+    baseline: 54.166666666666664
+    value: 45.833333333333336
+  - label: fi-FI slots exact (%)
+    baseline: 12.5
+    value: 29.166666666666668
+  - label: fi-FI slot micro-F1 (%)
+    baseline: 19.318181818181817
+    value: 19.444444444444446
+  - label: fi-FI complete generations
+    baseline: 72
+    value: 72
+  - label: fi-FI valid responses
+    baseline: 72
+    value: 72
+  - label: fi-FI output tokens
+    baseline: 2959
+    value: 1498
+  - label: fi-FI generation seconds
+    baseline: 100.58500661199997
+    value: 51.47740571299994
+  - label: fi-FI successes among changed pairs (base-only / candidate-only)
+    baseline: 3
+    value: 9
+  - label: th-TH joint exact (%)
+    baseline: 5.555555555555555
+    value: 33.333333333333336
+  - label: th-TH intent exact (%)
+    baseline: 58.333333333333336
+    value: 76.38888888888889
+  - label: th-TH slots exact (%)
+    baseline: 11.11111111111111
+    value: 34.72222222222222
+  - label: th-TH slot micro-F1 (%)
+    baseline: 24.175824175824175
+    value: 41.333333333333336
+  - label: th-TH complete generations
+    baseline: 72
+    value: 72
+  - label: th-TH valid responses
+    baseline: 72
+    value: 72
+  - label: th-TH output tokens
+    baseline: 3449
+    value: 1615
+  - label: th-TH generation seconds
+    baseline: 115.68283238700002
+    value: 54.964542082000435
+  - label: th-TH successes among changed pairs (base-only / candidate-only)
+    baseline: 3
+    value: 23
+  - label: ur-PK joint exact (%)
+    baseline: 4.166666666666667
+    value: 38.888888888888886
+  - label: ur-PK intent exact (%)
+    baseline: 62.5
+    value: 75.0
+  - label: ur-PK slots exact (%)
+    baseline: 5.555555555555555
+    value: 44.44444444444444
+  - label: ur-PK slot micro-F1 (%)
+    baseline: 20.0
+    value: 40.6015037593985
+  - label: ur-PK complete generations
+    baseline: 72
+    value: 72
+  - label: ur-PK valid responses
+    baseline: 72
+    value: 72
+  - label: ur-PK output tokens
+    baseline: 3202
+    value: 1442
+  - label: ur-PK generation seconds
+    baseline: 108.03606709300021
+    value: 49.06786547600018
+  - label: ur-PK successes among changed pairs (base-only / candidate-only)
+    baseline: 0
+    value: 25
+  - label: General capability exact matches among 192 fixed items
+    baseline: 134
+    value: 129
+  - label: General capability successes among changed pairs (base-only / candidate-only)
+    baseline: 13
+    value: 8
+  - label: Joint exact (%) with base intent with empty slots as baseline
+    baseline: 26.38888888888889
+    value: 29.62962962962963
+  - label: Joint exact (%) with base output after literal slot filter as baseline
+    baseline: 6.018518518518518
+    value: 29.62962962962963
+  - label: No gold slots joint exact (%)
+    baseline: 8.333333333333334
+    value: 51.388888888888886
+  - label: One gold slot joint exact (%)
+    baseline: 4.166666666666667
+    value: 31.944444444444443
+  - label: At least two gold slots joint exact (%)
+    baseline: 5.555555555555555
+    value: 5.555555555555555
 optimization:
-  # One of: data-processing | tokenization | sft-step-time | async-rl | weight-sync | other
-  # A reference row gives it (README, "Measuring an optimization").
-  # You are compared with submissions of the same category. Mistral Small 4 and Nemotron have no online RL in Halo
-  # yet: for them async-rl means offline RL (offline GRPO) and weight-sync means weight loading only.
-  category: ""
-  # We recommend FineWeb to test on. Name the dataset and subset you measured on, and if it is not FineWeb,
-  # explain why in `dataset_reason`.
-  dataset: ""
-  subset: ""
-  dataset_reason: ""
-  post: ""          # Optional: address of your post on X (https://x.com/<you>/status/<number>) about your
-                    # optimization, with a link to your writeup. Recommended for your final submission.
-
-# ------------------------------------------------------------------------------------------------------------
-# 5. Post-training tracks                                                                         (ft-* only)
-# ------------------------------------------------------------------------------------------------------------
+  category: ''
+  dataset: ''
+  subset: ''
+  dataset_reason: ''
+  post: ''
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
-                        # make it public for your final submission.
-  recipe: ""            # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
-  post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
-                        # about what you fine-tuned with Halo, with a link to your writeup
-
-# ------------------------------------------------------------------------------------------------------------
-# 6. Best-use tracks                                                               (anything in partner_tracks)
-# ------------------------------------------------------------------------------------------------------------
-# Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
-# much, and why. A platform you don't disclose there can't count toward its partner's track.
+  checkpoint: https://huggingface.co/Godlydonuts/halo-nemotron-massive
+  recipe: competition/scientific/pilot/massive_recipe.yaml
+  command: python scripts/training/sft.py "$work/judge.yaml"
+  dataset: https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/tree/main
+  dataset_code: competition/scientific/pilot/massive_data.py
+  generated_with: []
+  eval_command: |-
+    bash -c 'set -euo pipefail
+    HALO_SCRATCH="${HALO_SCRATCH:-${TMPDIR:-/tmp}}"
+    work=$(mktemp -d "$HALO_SCRATCH/massive-eval.XXXXXX")
+    lock="$(pwd)/"competition/scientific/pilot/candidate_lock.json
+    printf "%s  %s\n" 22f742d45638e124d4cf7e8510c8c58fabd050bf2c0210552d2379a06ac8e976 "$lock" | sha256sum --check
+    curl -q -fsSL --retry 3 https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/main/massive_train_ids.json -o "$work/massive_train_ids.json"
+    printf "%s  %s\n" fcb3ace413e2c44696c9290d4054ba99aa4f990e32be26bcde29db4750e156af "$work/massive_train_ids.json" | sha256sum --check
+    export HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1 WANDB_MODE=disabled PYTHONPATH="$PWD"
+    score() {
+      output=$1
+      shift
+      python -m competition.scientific.pilot.massive_eval --output "$output" --candidate-lock "$lock" --train-id-manifest "$work/massive_train_ids.json" --scratch "$work" --general-regression --prewarm-base --seed 42 --seed 391 --seed 2026 --policy compact "$@"
+    }
+    case "${1:-paired}" in
+      base) score "$work/base" --model nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 ;;
+      trained) score "$work/trained" --adapter Godlydonuts/halo-nemotron-massive --adapter-revision "${HALO_ADAPTER_REVISION:?}" ;;
+      paired)
+        score "$work/base" --model nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+        score "$work/trained" --adapter Godlydonuts/halo-nemotron-massive --adapter-revision "${HALO_ADAPTER_REVISION:?}"
+        python -m competition.scientific.pilot.massive_report --base "$work/base" --trained "$work/trained" | tee "$work/paired_statistics.json" ;;
+      *) printf "%s\n" "Use base, trained, or paired." >&2; exit 2 ;;
+    esac
+    printf "%s\n" "$work"' halo-massive
+  eval_data: https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-eval/tree/main
+  post: ''
 partner:
-  used: ""          # which partner platforms you used, and for what
-  url: ""           # where to look at what you built, for example a demo
-  video: ""
-
-# ------------------------------------------------------------------------------------------------------------
-# 7. Which submission is judged, and the rest                                                   (every track)
-# ------------------------------------------------------------------------------------------------------------
-# WHICH SUBMISSION IS JUDGED. READ THIS.
-#   - One submission per track is judged for places, for the whole competition.
-#   - It is the last commit that your public fork holds at the cutoff on the branch competition/SUBMISSION.md
-#     names. An earlier commit is not judged, even if it performed better, so be careful with what you push
-#     last. Set final_review: true in that commit: it marks the version you hand in and makes `writeup`
-#     required.
-#   - About every 30 minutes the competition's GitHub App reads the newest commit of each pushed branch and
-#     keeps the time it first saw it, so push your final version as soon as the work is done.
-#   - Before the cutoff, for the judged submission: publish your writeup (below), post on X for a
-#     post-training track (finetune.post), push your final code to your public fork, and make your HuggingFace
-#     model and datasets public. Push nothing after the cutoff, to GitHub or to HuggingFace.
+  used: Modal H200 completed selected training in 6.56 minutes. CPU checks verified
+    the stock dataset and tokenizer contract. One separate H200 performed native pack
+    merge, reload and matched final evaluation. Modal Volume v2 retained the pinned
+    base cache and hash-verified checkpoints.
+  url: https://huggingface.co/spaces/Godlydonuts/halo-nemotron-massive
+  video: ''
 final_review: false
-# TRAJECTORIES. Some tracks judge how you worked with coding agents and models. If you used agents and don't
-# submit your trajectories, you're not in those tracks. A submission without trajectories is still judged.
-# Trajectories are the session logs your agents saved while you worked, from your own harness too. Send only
-# the sessions you used for this submission.
-#   1. Remove secrets: run a scanner such as `trufflehog filesystem ./trajectories`, then redact what it finds.
-#   2. Compress: tar -czf trajectories.tar.gz trajectories/
-#   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
-#      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
-#      for example trajectories.tar.gz.
-trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
-                    # without signing in. Required with final_review: true. Keep it online until results
-                    # are out. Cover: what you did and why, method, results, how to
-                    # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
-                    # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
-# Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
-# model and GPU type. If you measured with a reference row, also name it as `reference_row`.
-# Every value under `extra` is a quoted string.
-extra: {}           # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
+trajectories:
+- competition/trajectories.tar.gz
+builds_on:
+- https://github.com/whitecircle/halo
+- https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/tree/a9904d24bcc1d289a1950fa9d2b978c47cf903b9
+- https://huggingface.co/datasets/AmazonScience/massive/tree/d290831d292650b04db593497d5fa1b912d8a7d5
+- https://aclanthology.org/2023.acl-long.235/
+- https://aclanthology.org/2020.emnlp-main.588/
+- https://huggingface.co/datasets/cais/mmlu/tree/c30699e8356da336a370243923dbaf21066bb9fe
+writeup: https://huggingface.co/spaces/Godlydonuts/halo-nemotron-massive
+artifacts:
+- competition/scientific/pilot/evidence/massive_final
+- competition/scientific/pilot/evidence/massive_development
+agents:
+- name: OpenAI Codex
+  model: GPT-6
+notes: The evaluation command runs the paired comparison by default. Append base or
+  trained to score one arm. Private draft. The Hugging Face URLs will be pinned to
+  immutable revisions after the authorized upload.
+limitations: The final test covers the fixed MASSIVE catalog and three locales held
+  out of post-training. Prior base-model exposure to public MASSIVE data is unknown.
+  MMLU is a limited regression panel. Multi-slot breakdowns and deterministic baseline
+  controls are in the evaluation artifacts.
+extra:
+  model: "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16"

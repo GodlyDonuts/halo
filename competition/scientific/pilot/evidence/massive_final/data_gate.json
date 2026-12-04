@@ -1,0 +1,22 @@
+{
+  "candidate_lock_sha256": "22f742d45638e124d4cf7e8510c8c58fabd050bf2c0210552d2379a06ac8e976",
+  "selector_protocol_sha256": "7d3e568ccd66cadc1af649fee9ce7069e558920d251eff616c4b46b8fd18f124",
+  "rows": 72,
+  "unique_source_ids": 72,
+  "train_and_validation_source_overlap": 0,
+  "nfc_text_overlap_train": 0,
+  "strata": {
+    "fi-FI/0": 8,
+    "fi-FI/1": 8,
+    "fi-FI/2": 8,
+    "th-TH/0": 8,
+    "th-TH/1": 8,
+    "th-TH/2": 8,
+    "ur-PK/0": 8,
+    "ur-PK/1": 8,
+    "ur-PK/2": 8
+  },
+  "model_loaded": false,
+  "pyarrow_version": "24.0.0",
+  "references_sha256": "e488c9701361cca2a29a23092f3f25e9543e8ce615da3b1edd8d52af620715ea"
+}
