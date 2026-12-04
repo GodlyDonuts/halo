@@ -2,7 +2,7 @@ set -eu
 work=$(mktemp -d "${HALO_SCRATCH:?}/massive-stock.XXXXXX")
 curl -q -fsSL --retry 3 "${MASSIVE_JSONL_URL:?}" -o "$work/massive_train.jsonl"
 curl -q -fsSL --retry 3 "${MASSIVE_RECIPE_URL:?}" -o "$work/resolved.yaml"
-(cd "$work" && sha256sum --check <<'SHA256'
+(cd "$work" && sha256sum -c - <<'SHA256'
 952f12756038efc6eb3125adc2a97f0bd9afd13436b09396c015165ba496f609  massive_train.jsonl
 457411d7c2cda6040d1beefac9a319252dfaeaba6e0ae676b58020830ed6573d  resolved.yaml
 SHA256

@@ -17,7 +17,7 @@ run:
     work=$(mktemp -d "${HALO_SCRATCH:?}/massive-stock.XXXXXX")
     curl -q -fsSL --retry 3 "${MASSIVE_JSONL_URL:?}" -o "$work/massive_train.jsonl"
     curl -q -fsSL --retry 3 "${MASSIVE_RECIPE_URL:?}" -o "$work/resolved.yaml"
-    (cd "$work" && sha256sum --check <<'"'"'SHA256'"'"'
+    (cd "$work" && sha256sum -c - <<'"'"'SHA256'"'"'
     952f12756038efc6eb3125adc2a97f0bd9afd13436b09396c015165ba496f609  massive_train.jsonl
     457411d7c2cda6040d1beefac9a319252dfaeaba6e0ae676b58020830ed6573d  resolved.yaml
     SHA256
@@ -292,9 +292,9 @@ finetune:
     HALO_SCRATCH="${HALO_SCRATCH:-${TMPDIR:-/tmp}}"
     work=$(mktemp -d "$HALO_SCRATCH/massive-eval.XXXXXX")
     lock="$(pwd)/"competition/scientific/pilot/candidate_lock.json
-    printf "%s  %s\n" 22f742d45638e124d4cf7e8510c8c58fabd050bf2c0210552d2379a06ac8e976 "$lock" | sha256sum --check
+    printf "%s  %s\n" 22f742d45638e124d4cf7e8510c8c58fabd050bf2c0210552d2379a06ac8e976 "$lock" | sha256sum -c -
     curl -q -fsSL --retry 3 https://huggingface.co/datasets/Godlydonuts/halo-nemotron-massive-train/resolve/main/massive_train_ids.json -o "$work/massive_train_ids.json"
-    printf "%s  %s\n" fcb3ace413e2c44696c9290d4054ba99aa4f990e32be26bcde29db4750e156af "$work/massive_train_ids.json" | sha256sum --check
+    printf "%s  %s\n" fcb3ace413e2c44696c9290d4054ba99aa4f990e32be26bcde29db4750e156af "$work/massive_train_ids.json" | sha256sum -c -
     export HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1 WANDB_MODE=disabled PYTHONPATH="$PWD"
     score() {
       output=$1
