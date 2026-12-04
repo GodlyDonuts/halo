@@ -1,0 +1,183 @@
+{
+  "policies": {
+    "compact": {
+      "baseline": {
+        "attempted": 72,
+        "complete": 72,
+        "valid": 72,
+        "passed": 6,
+        "intent_passed": 49,
+        "slots_passed": 10,
+        "slot_tp": 15,
+        "slot_fp": 77,
+        "slot_fn": 64,
+        "slot_micro_f1": 0.17543859649122806,
+        "output_tokens": 2944,
+        "seconds": 104.46113946299954
+      },
+      "candidate": {
+        "attempted": 72,
+        "complete": 72,
+        "valid": 72,
+        "passed": 26,
+        "intent_passed": 55,
+        "slots_passed": 32,
+        "slot_tp": 34,
+        "slot_fp": 40,
+        "slot_fn": 45,
+        "slot_micro_f1": 0.4444444444444444,
+        "output_tokens": 1487,
+        "seconds": 54.36813007200021
+      },
+      "improved": 21,
+      "regressed": 1,
+      "mean_seed_gain_percentage_points": 27.77777777777778,
+      "seed_gain_sd_percentage_points": null,
+      "paired_bootstrap_interval_95_percentage_points": {
+        "low": 16.666666666666668,
+        "high": 38.888888888888886,
+        "independent_utterance_ids": 72,
+        "replicates": 10000
+      },
+      "by_locale": {
+        "ar-SA": {
+          "baseline": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 1,
+            "intent_passed": 13,
+            "slots_passed": 4,
+            "slot_tp": 4,
+            "slot_fp": 24,
+            "slot_fn": 24,
+            "slot_micro_f1": 0.14285714285714285,
+            "output_tokens": 926,
+            "seconds": 33.33210158299971
+          },
+          "candidate": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 8,
+            "intent_passed": 15,
+            "slots_passed": 12,
+            "slot_tp": 15,
+            "slot_fp": 15,
+            "slot_fn": 13,
+            "slot_micro_f1": 0.5172413793103449,
+            "output_tokens": 530,
+            "seconds": 19.87053622300016
+          },
+          "improved": 7,
+          "regressed": 0
+        },
+        "ja-JP": {
+          "baseline": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 3,
+            "intent_passed": 18,
+            "slots_passed": 4,
+            "slot_tp": 5,
+            "slot_fp": 25,
+            "slot_fn": 20,
+            "slot_micro_f1": 0.18181818181818182,
+            "output_tokens": 954,
+            "seconds": 33.61347740700023
+          },
+          "candidate": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 11,
+            "intent_passed": 18,
+            "slots_passed": 12,
+            "slot_tp": 10,
+            "slot_fp": 11,
+            "slot_fn": 15,
+            "slot_micro_f1": 0.43478260869565216,
+            "output_tokens": 459,
+            "seconds": 16.710991152999668
+          },
+          "improved": 8,
+          "regressed": 0
+        },
+        "tr-TR": {
+          "baseline": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 2,
+            "intent_passed": 18,
+            "slots_passed": 2,
+            "slot_tp": 6,
+            "slot_fp": 28,
+            "slot_fn": 20,
+            "slot_micro_f1": 0.2,
+            "output_tokens": 1064,
+            "seconds": 37.515560472999596
+          },
+          "candidate": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 7,
+            "intent_passed": 22,
+            "slots_passed": 8,
+            "slot_tp": 9,
+            "slot_fp": 14,
+            "slot_fn": 17,
+            "slot_micro_f1": 0.3673469387755102,
+            "output_tokens": 498,
+            "seconds": 17.786602696000386
+          },
+          "improved": 6,
+          "regressed": 1
+        }
+      },
+      "by_seed": {
+        "42": {
+          "baseline": {
+            "attempted": 72,
+            "complete": 72,
+            "valid": 72,
+            "passed": 6,
+            "intent_passed": 49,
+            "slots_passed": 10,
+            "slot_tp": 15,
+            "slot_fp": 77,
+            "slot_fn": 64,
+            "slot_micro_f1": 0.17543859649122806,
+            "output_tokens": 2944,
+            "seconds": 104.46113946299954
+          },
+          "candidate": {
+            "attempted": 72,
+            "complete": 72,
+            "valid": 72,
+            "passed": 26,
+            "intent_passed": 55,
+            "slots_passed": 32,
+            "slot_tp": 34,
+            "slot_fp": 40,
+            "slot_fn": 45,
+            "slot_micro_f1": 0.4444444444444444,
+            "output_tokens": 1487,
+            "seconds": 54.36813007200021
+          },
+          "improved": 21,
+          "regressed": 1
+        }
+      }
+    }
+  },
+  "general_capability": {
+    "n": 48,
+    "baseline_passed": 34,
+    "candidate_passed": 33,
+    "improved": 2,
+    "regressed": 3
+  }
+}

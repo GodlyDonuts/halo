@@ -1,0 +1,29 @@
+{
+  "adapter_sha256": "2a11a2353a84cd0538d31a47433b23f77bb955f4fb9b81340f5e00f962802050",
+  "base_model": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+  "base_revision": "a9904d24bcc1d289a1950fa9d2b978c47cf903b9",
+  "checkpoint": "checkpoint-900",
+  "checkpoint_manifest_sha256": "f9a6d095cbcdf60eda9a1a92c7d59acf2d16de2c6470013b6a000ad6c2a91ad8",
+  "data_file": "train.jsonl",
+  "development_report_sha256": "3a661cf2d10bb516a7b47ef6dc47e5cfe3330b0348b6c86640cbd148c53d3df9",
+  "frozen_at_utc": "2026-12-04T15:11:48.383853+00:00",
+  "holdout_source_sha256": "a83617a82c155c53c815bb372075f5d57896ac00949b97dd4a0ed6c6ef9d2c79",
+  "inference_sha256": {
+    "adapter_config.json": "f6355344f7755105c56e80f6311f97c1f1949673c0523258d8ca497913288add",
+    "adapter_model.safetensors": "2a11a2353a84cd0538d31a47433b23f77bb955f4fb9b81340f5e00f962802050",
+    "chat_template.jinja": "58933db77d3099b4f78c55a38347a72e1ea05b97d6bd8f38775303dc0194e0a9",
+    "router_balancing_biases.pt": "28dad3062ddeb36b8a105d293447f35d2f4eb83c8d4254ccd5cb6cedc9044635",
+    "tokenizer.json": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+    "tokenizer_config.json": "6552703076ef2305fdfcd77d098752e7e70ac56b344934af9233fb8d616206a1"
+  },
+  "panel_sha256": "7d3e568ccd66cadc1af649fee9ce7069e558920d251eff616c4b46b8fd18f124",
+  "primary_policy": "compact",
+  "run": "p18-massive-sft-dec4-001",
+  "seeds": [
+    42,
+    391,
+    2026
+  ],
+  "train_id_manifest_sha256": "fcb3ace413e2c44696c9290d4054ba99aa4f990e32be26bcde29db4750e156af",
+  "training_data_sha256": "952f12756038efc6eb3125adc2a97f0bd9afd13436b09396c015165ba496f609"
+}

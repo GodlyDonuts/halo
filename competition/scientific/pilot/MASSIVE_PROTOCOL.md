@@ -16,3 +16,25 @@ We use the official [Amazon MASSIVE 1.1 data and CC BY 4.0 license](https://hugg
 The companion source dataset is [Bastianelli and colleagues, SLURP, EMNLP 2020](https://aclanthology.org/2020.emnlp-main.588/). The compact validation packet SHA-256 is `aa40b85b423dcd65fe063bc87254a7379d43c75f8b3eef8e1d2fdce2857d1cde`. The format-example packet SHA-256 is `5543e51a663d543dd9e45a52849d00e954ded1faf58841e61576f9fcad926e63`. The reserved final selector protocol SHA-256 is `7d3e568ccd66cadc1af649fee9ce7069e558920d251eff616c4b46b8fd18f124`.
 
 If the 1,500-row challenger is selected, the protocol digest `bb4a98f3e898341b5e6db08b93f4cbb4fed4e1f8cbfa654f276c4ca1bcd38b71` binds its exact training ID manifest. The test shards, source scorer, selection, and evaluation settings are identical.
+
+## Rebuild the training data
+
+Run from the submission checkout using the public Hopper image. The builder verifies the hashes of the publisher's train shards and the three tokenizer files. It emits the exact training JSONL, original-ID manifest, and provenance record.
+
+```bash
+set -euo pipefail
+work=$(mktemp -d "${HALO_SCRATCH:-${TMPDIR:-/tmp}}/massive-data.XXXXXX")
+mkdir "$work/tokenizer"
+revision=a9904d24bcc1d289a1950fa9d2b978c47cf903b9
+model=nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+for file in tokenizer.json tokenizer_config.json chat_template.jinja; do
+  curl -q -fsSL --retry 3 "https://huggingface.co/$model/resolve/$revision/$file" \
+    -o "$work/tokenizer/$file"
+done
+python -m competition.scientific.pilot.massive_data \
+  --fetch-train --train-dir "$work/shards" --tokenizer-dir "$work/tokenizer" \
+  --out "$work/massive_train.jsonl" --manifest "$work/massive_train_manifest.json" \
+  --ids-out "$work/massive_train_ids.json"
+```
+
+Add `--scale-challenger` to reproduce the 1,500-row corpus. The canonical hashes for both corpora are checked inside the builder. The source and retained evaluation manifests reproduce the separate final panel with the selected candidate lock.

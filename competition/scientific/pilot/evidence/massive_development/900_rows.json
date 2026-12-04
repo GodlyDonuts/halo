@@ -1,0 +1,355 @@
+{
+  "policies": {
+    "compact": {
+      "baseline": {
+        "attempted": 72,
+        "complete": 72,
+        "valid": 72,
+        "passed": 6,
+        "intent_passed": 49,
+        "slots_passed": 10,
+        "slot_tp": 15,
+        "slot_fp": 77,
+        "slot_fn": 64,
+        "slot_micro_f1": 0.17543859649122806,
+        "output_tokens": 2944,
+        "seconds": 101.63026126500051
+      },
+      "candidate": {
+        "attempted": 72,
+        "complete": 72,
+        "valid": 72,
+        "passed": 29,
+        "intent_passed": 49,
+        "slots_passed": 36,
+        "slot_tp": 36,
+        "slot_fp": 33,
+        "slot_fn": 43,
+        "slot_micro_f1": 0.4864864864864865,
+        "output_tokens": 1441,
+        "seconds": 51.603226420999704
+      },
+      "improved": 23,
+      "regressed": 0,
+      "mean_seed_gain_percentage_points": 31.944444444444443,
+      "seed_gain_sd_percentage_points": null,
+      "paired_bootstrap_interval_95_percentage_points": {
+        "low": 20.833333333333332,
+        "high": 43.05555555555556,
+        "independent_utterance_ids": 72,
+        "replicates": 10000
+      },
+      "by_locale": {
+        "ar-SA": {
+          "baseline": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 1,
+            "intent_passed": 13,
+            "slots_passed": 4,
+            "slot_tp": 4,
+            "slot_fp": 24,
+            "slot_fn": 24,
+            "slot_micro_f1": 0.14285714285714285,
+            "output_tokens": 926,
+            "seconds": 32.58158717800029
+          },
+          "candidate": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 7,
+            "intent_passed": 14,
+            "slots_passed": 12,
+            "slot_tp": 15,
+            "slot_fp": 13,
+            "slot_fn": 13,
+            "slot_micro_f1": 0.5357142857142857,
+            "output_tokens": 515,
+            "seconds": 18.729121987999747
+          },
+          "improved": 6,
+          "regressed": 0
+        },
+        "ja-JP": {
+          "baseline": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 3,
+            "intent_passed": 18,
+            "slots_passed": 4,
+            "slot_tp": 5,
+            "slot_fp": 25,
+            "slot_fn": 20,
+            "slot_micro_f1": 0.18181818181818182,
+            "output_tokens": 954,
+            "seconds": 32.78200617300013
+          },
+          "candidate": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 11,
+            "intent_passed": 18,
+            "slots_passed": 13,
+            "slot_tp": 10,
+            "slot_fp": 10,
+            "slot_fn": 15,
+            "slot_micro_f1": 0.4444444444444444,
+            "output_tokens": 453,
+            "seconds": 16.11946676399998
+          },
+          "improved": 8,
+          "regressed": 0
+        },
+        "tr-TR": {
+          "baseline": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 2,
+            "intent_passed": 18,
+            "slots_passed": 2,
+            "slot_tp": 6,
+            "slot_fp": 28,
+            "slot_fn": 20,
+            "slot_micro_f1": 0.2,
+            "output_tokens": 1064,
+            "seconds": 36.266667914000095
+          },
+          "candidate": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 11,
+            "intent_passed": 17,
+            "slots_passed": 11,
+            "slot_tp": 11,
+            "slot_fp": 10,
+            "slot_fn": 15,
+            "slot_micro_f1": 0.46808510638297873,
+            "output_tokens": 473,
+            "seconds": 16.754637668999976
+          },
+          "improved": 9,
+          "regressed": 0
+        }
+      },
+      "by_seed": {
+        "42": {
+          "baseline": {
+            "attempted": 72,
+            "complete": 72,
+            "valid": 72,
+            "passed": 6,
+            "intent_passed": 49,
+            "slots_passed": 10,
+            "slot_tp": 15,
+            "slot_fp": 77,
+            "slot_fn": 64,
+            "slot_micro_f1": 0.17543859649122806,
+            "output_tokens": 2944,
+            "seconds": 101.63026126500051
+          },
+          "candidate": {
+            "attempted": 72,
+            "complete": 72,
+            "valid": 72,
+            "passed": 29,
+            "intent_passed": 49,
+            "slots_passed": 36,
+            "slot_tp": 36,
+            "slot_fp": 33,
+            "slot_fn": 43,
+            "slot_micro_f1": 0.4864864864864865,
+            "output_tokens": 1441,
+            "seconds": 51.603226420999704
+          },
+          "improved": 23,
+          "regressed": 0
+        }
+      }
+    },
+    "schema-example": {
+      "baseline": {
+        "attempted": 72,
+        "complete": 72,
+        "valid": 72,
+        "passed": 11,
+        "intent_passed": 46,
+        "slots_passed": 14,
+        "slot_tp": 18,
+        "slot_fp": 63,
+        "slot_fn": 61,
+        "slot_micro_f1": 0.225,
+        "output_tokens": 1713,
+        "seconds": 59.163188495999975
+      },
+      "candidate": {
+        "attempted": 72,
+        "complete": 72,
+        "valid": 72,
+        "passed": 25,
+        "intent_passed": 46,
+        "slots_passed": 34,
+        "slot_tp": 20,
+        "slot_fp": 26,
+        "slot_fn": 59,
+        "slot_micro_f1": 0.32,
+        "output_tokens": 1274,
+        "seconds": 45.30833454699996
+      },
+      "improved": 16,
+      "regressed": 2,
+      "mean_seed_gain_percentage_points": 19.444444444444443,
+      "seed_gain_sd_percentage_points": null,
+      "paired_bootstrap_interval_95_percentage_points": {
+        "low": 8.333333333333334,
+        "high": 30.555555555555557,
+        "independent_utterance_ids": 72,
+        "replicates": 10000
+      },
+      "by_locale": {
+        "ar-SA": {
+          "baseline": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 2,
+            "intent_passed": 14,
+            "slots_passed": 3,
+            "slot_tp": 5,
+            "slot_fp": 25,
+            "slot_fn": 23,
+            "slot_micro_f1": 0.1724137931034483,
+            "output_tokens": 581,
+            "seconds": 19.940642485000353
+          },
+          "candidate": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 6,
+            "intent_passed": 13,
+            "slots_passed": 11,
+            "slot_tp": 6,
+            "slot_fp": 10,
+            "slot_fn": 22,
+            "slot_micro_f1": 0.2727272727272727,
+            "output_tokens": 432,
+            "seconds": 15.37350120099984
+          },
+          "improved": 5,
+          "regressed": 1
+        },
+        "ja-JP": {
+          "baseline": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 5,
+            "intent_passed": 16,
+            "slots_passed": 6,
+            "slot_tp": 5,
+            "slot_fp": 20,
+            "slot_fn": 20,
+            "slot_micro_f1": 0.2,
+            "output_tokens": 540,
+            "seconds": 18.666390221999904
+          },
+          "candidate": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 10,
+            "intent_passed": 17,
+            "slots_passed": 11,
+            "slot_tp": 7,
+            "slot_fp": 7,
+            "slot_fn": 18,
+            "slot_micro_f1": 0.358974358974359,
+            "output_tokens": 405,
+            "seconds": 14.384152411000287
+          },
+          "improved": 6,
+          "regressed": 1
+        },
+        "tr-TR": {
+          "baseline": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 4,
+            "intent_passed": 16,
+            "slots_passed": 5,
+            "slot_tp": 8,
+            "slot_fp": 18,
+            "slot_fn": 18,
+            "slot_micro_f1": 0.3076923076923077,
+            "output_tokens": 592,
+            "seconds": 20.556155788999718
+          },
+          "candidate": {
+            "attempted": 24,
+            "complete": 24,
+            "valid": 24,
+            "passed": 9,
+            "intent_passed": 16,
+            "slots_passed": 12,
+            "slot_tp": 7,
+            "slot_fp": 9,
+            "slot_fn": 19,
+            "slot_micro_f1": 0.3333333333333333,
+            "output_tokens": 437,
+            "seconds": 15.550680934999832
+          },
+          "improved": 5,
+          "regressed": 0
+        }
+      },
+      "by_seed": {
+        "42": {
+          "baseline": {
+            "attempted": 72,
+            "complete": 72,
+            "valid": 72,
+            "passed": 11,
+            "intent_passed": 46,
+            "slots_passed": 14,
+            "slot_tp": 18,
+            "slot_fp": 63,
+            "slot_fn": 61,
+            "slot_micro_f1": 0.225,
+            "output_tokens": 1713,
+            "seconds": 59.163188495999975
+          },
+          "candidate": {
+            "attempted": 72,
+            "complete": 72,
+            "valid": 72,
+            "passed": 25,
+            "intent_passed": 46,
+            "slots_passed": 34,
+            "slot_tp": 20,
+            "slot_fp": 26,
+            "slot_fn": 59,
+            "slot_micro_f1": 0.32,
+            "output_tokens": 1274,
+            "seconds": 45.30833454699996
+          },
+          "improved": 16,
+          "regressed": 2
+        }
+      }
+    }
+  },
+  "general_capability": {
+    "n": 48,
+    "baseline_passed": 34,
+    "candidate_passed": 35,
+    "improved": 2,
+    "regressed": 1
+  }
+}

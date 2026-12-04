@@ -1,0 +1,29 @@
+{
+  "winner": "p18",
+  "holdout_accessed": false,
+  "policy": "compact",
+  "strongest_base_prompt_passed": 11,
+  "used_same_compact_base_metrics": true,
+  "dev_joint": {
+    "attempted": 72,
+    "compact_base": 6,
+    "p18": 29,
+    "p19": 26,
+    "p19_minus_p18": -3
+  },
+  "dev_slot_micro_f1": {
+    "p18": 0.4864864864864865,
+    "p19": 0.4444444444444444
+  },
+  "dev_mmlu": {
+    "attempted": 48,
+    "base": 34,
+    "p18": 35,
+    "p19": 33
+  },
+  "predeclared_gate": {
+    "min_additional_passes": 4,
+    "min_slot_f1_delta": 0,
+    "min_mmlu_delta": -2
+  }
+}
