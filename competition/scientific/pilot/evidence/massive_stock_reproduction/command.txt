@@ -1,0 +1,37 @@
+Run from a clean checkout of Halo at 2e91de0e3aab1387d608845ecc3ec119c7924775 in the pinned public Hopper image on one GPU.
+Set MASSIVE_JSONL_URL and MASSIVE_RECIPE_URL to immutable, publicly readable file URLs. The paths are supplied after release.
+HALO_SCRATCH is an existing writable directory on a disk large enough for the base cache, checkpoints and outputs.
+
+set -eu
+work=$(mktemp -d "${HALO_SCRATCH:?}/massive-stock.XXXXXX")
+curl -q -fsSL --retry 3 "${MASSIVE_JSONL_URL:?}" -o "$work/massive_train.jsonl"
+curl -q -fsSL --retry 3 "${MASSIVE_RECIPE_URL:?}" -o "$work/resolved.yaml"
+(cd "$work" && sha256sum --check <<'SHA256'
+952f12756038efc6eb3125adc2a97f0bd9afd13436b09396c015165ba496f609  massive_train.jsonl
+7ae2351d5ff459054e2e6815882cd25bd20534648e1be45fa1ba756e7f5da377  resolved.yaml
+SHA256
+)
+python - "$work" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from datasets import Dataset, DatasetDict
+from yaml import safe_dump, safe_load
+
+work = Path(sys.argv[1])
+dataset = work / "dataset"
+with (work / "massive_train.jsonl").open() as source:
+    rows = [{"prompt": json.loads(line)["prompt"]} for line in source]
+if len(rows) != 900:
+    raise ValueError("Expected 900 training rows")
+DatasetDict({"train": Dataset.from_list(rows)}).save_to_disk(str(dataset))
+
+with (work / "resolved.yaml").open() as source:
+    recipe = safe_load(source)
+recipe["dataset"] = str(dataset)
+recipe["output_dir"] = str(work / "checkpoints")
+(work / "judge.yaml").write_text(safe_dump(recipe))
+PY
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1 WANDB_MODE=disabled \
+    python scripts/training/sft.py "$work/judge.yaml"

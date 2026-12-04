@@ -1,0 +1,47 @@
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+model_revision: a9904d24bcc1d289a1950fa9d2b978c47cf903b9
+trust_remote_code: false
+bf16: true
+dataset: REPLACED_AT_RUNTIME
+conversation_field: prompt
+train_on_completions_only: true
+train_on_last_assistant_only: true
+assistant_message_template: "<|im_start|>assistant\n"
+pad_token: <unk>
+moe_balancing: bias_update
+expert_parallel_size: 1
+use_grouped_gemm: true
+fp32_grad_reduce: true
+use_peft: true
+lora_r: 8
+lora_alpha: 16
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj, in_proj, out_proj]
+merge_expert_lora_on_save: false
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+enable_efficiency_metrics: true
+packing: false
+max_length: 1024
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 1
+learning_rate: 0.0001
+lr_scheduler_type: cosine
+num_train_epochs: 1
+max_grad_norm: 1
+warmup_steps: 1
+max_steps: 8
+save_strategy: steps
+save_steps: 8
+save_total_limit: 1
+save_only_model: false
+eval_strategy: "no"
+logging_steps: 1
+logging_first_step: true
+report_to: none
+push_to_hub: false
+remove_unused_columns: false
+dataloader_num_workers: 0
+seed: 42
+data_seed: 42
