@@ -8,10 +8,12 @@ import logging
 import torch.nn as nn
 from transformers.distributed.parallel_utils import ALL_PARALLEL_STYLES, _get_parameter_plan
 
+from halo.distributed.expert_parallel.families.nemotron_h import install_lightning_qat
 from halo.distributed.expert_parallel.moe_layer.layer import EPMoELayerBase
 from halo.distributed.mesh import model_tp_mesh
 from halo.distributed.tensor_parallel.local_linears import LINEAR_TP_STYLES, install_local_forward
 from halo.kernels.lowp.deepgemm import verify_deepgemm, verify_finite_mxfp4_weights
+from halo.kernels.lowp.frozen_lightning import QAT_FP8
 from halo.kernels.lowp.linear import LowPrecisionLinear
 from halo.kernels.lowp.quantization import FORMAT_BLOCK_SIZE
 from halo.kernels.lowp.spec import LOWP_RECIPES, MLP_PROJECTIONS, LowpSpec, QuantFormat, kept_block_indices
@@ -182,6 +184,9 @@ def apply_lowp_compute(model: nn.Module, lowp: LowpSpec, *, expert_weight_cachea
     if not lowp.enabled:
         return {"precision": "bf16", "moe_layers": 0, "dense_linears": 0, "kept_blocks": []}
     precision, quant_format = lowp.precision, LOWP_RECIPES[lowp.precision].quant_format
+    if QAT_FP8:
+        layers = [module for module in model.modules() if isinstance(module, EPMoELayerBase)]
+        return install_lightning_qat(layers, lowp, weight_cacheable=expert_weight_cacheable)
     if lowp.native:
         verify_deepgemm()
 

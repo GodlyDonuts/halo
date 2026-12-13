@@ -7,7 +7,7 @@ import copy
 
 import pytest
 import torch
-from peft import LoraConfig, get_peft_model
+from peft import LoraConfig, get_peft_model, get_peft_model_state_dict
 from peft.tuners.lora.layer import LoraLayer
 from torch import nn
 from torch.distributed.device_mesh import init_device_mesh
@@ -15,8 +15,10 @@ from torch.distributed.tensor import DTensor, Shard, distribute_tensor
 from transformers import CLIPConfig, CLIPModel, Wav2Vec2Config, Wav2Vec2Model
 
 from halo.distributed.lora_fold import lora_folded_data
+from halo.models.families.nemotron_mamba_lora import _RankVariant
 from halo.models.peft_adapters import (
     adapted_tied_embeddings,
+    adapter_tensors_replaced,
     lora_adapted_tied_embeddings,
     lora_fold_targets,
     lora_folded,
@@ -196,6 +198,38 @@ def test_lora_folded_is_peft_merge_bit_for_bit(case, dtypes):
     assert not swapped, f"the fold left another parameter in place of {swapped}"
     leaked = sorted(key for layers in targets.values() for layer in layers for key in layer._caches)
     assert not leaked, f"the fold left variant caches behind: {leaked}"
+
+
+@pytest.mark.parametrize("safe_merge", [True, False])
+def test_linear_forward_variant_keeps_native_merge_disable_and_fold(safe_merge):
+    model = _lora_model("linear", _DTYPES["bf16"])
+    expected = copy.deepcopy(model)
+    native, layer = expected.base_model.model.proj, model.base_model.model.proj
+    base_weight = layer.get_base_layer().weight
+    ids = {name: id(param) for name, param in model.named_parameters()}
+    before = {name: tensor.clone() for name, tensor in get_peft_model_state_dict(model).items()}
+    layer.lora_variant["default"] = _RankVariant()
+    value = torch.randn((2, _DIM), dtype=torch.bfloat16)
+    assert torch.equal(layer(value), native(value))
+
+    def scope(adapted, name):
+        return adapter_tensors_replaced(adapted, name, torch.clone)
+
+    folded = lora_folded(base_weight, lora_fold_targets(model)[id(base_weight)], adapter_scope=scope)
+    native.merge(safe_merge=safe_merge)
+    layer.merge(safe_merge=safe_merge)
+    assert torch.equal(base_weight, native.get_base_layer().weight)
+    assert torch.equal(folded, base_weight)
+
+    with model.disable_adapter(), expected.disable_adapter():
+        assert torch.equal(layer(value), native(value))
+        assert not layer.merged and not native.merged
+    assert torch.equal(base_weight, native.get_base_layer().weight)
+    assert torch.equal(layer(value), native(value))
+    after = get_peft_model_state_dict(model)
+    assert before.keys() == after.keys()
+    assert all(torch.equal(before[name], after[name]) for name in before)
+    assert ids == {name: id(param) for name, param in model.named_parameters()}
 
 
 @pytest.mark.parametrize(

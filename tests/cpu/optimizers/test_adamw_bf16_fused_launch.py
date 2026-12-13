@@ -74,7 +74,7 @@ from tests.common.adamw_bf16_reference import first_step_eager_mismatches
 print({_FIRST_STEP_MARKER!r} + "|".join(first_step_eager_mismatches()))
 """
 _TARGETS = tuple(GPUTarget("cuda", arch, 32) for arch in (90, 100, 103))
-# Hopper, the two Blackwell capabilities the multi-tensor launch is gated to, and two Blackwell ones outside it.
+# Hopper, the two Blackwell capabilities with measured multi-tensor launches, and two single-tensor targets.
 _CAPABILITIES = ((9, 0), (10, 0), (10, 3), (11, 0), (12, 0))
 _LAYOUT_DEF = re.compile(r"^(#\w+) = (#ttg\.\w+<.*>)$", re.M)
 _TENSOR_OP = re.compile(r"^\s*(?:(%[\w.]+) = )?(\w+\.\w+)\b(.*)$")
@@ -342,9 +342,9 @@ def test_fused_update_carries_its_param_step_scalars_and_seed():
 
 
 @pytest.mark.parametrize("major_minor", _CAPABILITIES, ids=lambda c: f"sm{c[0]}{c[1]}")
-def test_only_sm100_and_sm103_launch_many_tensors_at_once(capability, major_minor):
+def test_measured_capabilities_launch_many_tensors_at_once(capability, major_minor):
     capability(major_minor)
-    expected = _MAX_TENSORS_PER_LAUNCH if major_minor in {(10, 0), (10, 3)} else 1
+    expected = {(9, 0): 128, (10, 0): 256, (10, 3): 256}.get(major_minor, 1)
     assert _tensors_per_launch(torch.device("cuda", 0)) == expected
 
 
@@ -352,7 +352,7 @@ def test_only_sm100_and_sm103_launch_many_tensors_at_once(capability, major_mino
     ("parameter", "major_minor", "named_step"),
     [
         (_CudaParameter, (10, 3), f"(SR, fused Triton step, up to {_MAX_TENSORS_PER_LAUNCH} per launch)"),
-        (_CudaParameter, (9, 0), "(SR, fused Triton step, up to 1 per launch)"),
+        (_CudaParameter, (9, 0), "(SR, fused Triton step, up to 128 per launch)"),
         (nn.Parameter, (10, 3), "(SR, eager step)"),
     ],
     ids=["sm103", "sm90", "off_cuda"],
@@ -382,7 +382,7 @@ def test_step_launches_full_chunks_from_each_steps_tensors(monkeypatch, capabili
         lambda updates, index, _, __, scale, ___, table_size: launches.append((updates[:], index, scale, table_size)),
     )
     monkeypatch.setattr(torch.Tensor, "pin_memory", lambda self: self)
-    # Two full launches of the aligned key go out mid-step and leave it empty; the odd-sized key ends partial.
+    # Full launches of the aligned key go out mid-step and leave it empty; the odd-sized key ends partial.
     sizes = [32] * 250 + [33] * 5 + [0] + [32] * 262 + [33] * 5
     params = [_CudaParameter(torch.zeros(n, dtype=torch.bfloat16)) for n in sizes]
     optimizer = AdamWBF16([(f"w{i}", p) for i, p in enumerate(params)], lr=1e-2)
@@ -407,13 +407,9 @@ def test_step_launches_full_chunks_from_each_steps_tensors(monkeypatch, capabili
 
         aligned = [id(p) for p, n in zip(params, sizes, strict=True) if n == 32]
         odd = [id(p) for p, n in zip(params, sizes, strict=True) if n == 33]
-        if major_minor == (10, 0):
-            cap = _MAX_TENSORS_PER_LAUNCH
-            expected = [aligned[:cap], aligned[cap : 2 * cap], odd]
-        else:
-            expected = [[id(p)] for p, n in zip(params, sizes, strict=True) if n]
+        width = 256 if major_minor == (10, 0) else 128
+        expected = [aligned[start : start + width] for start in range(0, len(aligned), width)] + [odd]
         assert [[id(update.param) for update in updates] for updates, _, _, _ in launches] == expected, step
-        width = _MAX_TENSORS_PER_LAUNCH if major_minor == (10, 0) else 1
         assert {table_size for *_, table_size in launches} == {width}, "every launch searches the device's full table"
         assert all(
             launched is None if scale is None else torch.equal(launched, scale) for _, _, launched, _ in launches
@@ -536,9 +532,7 @@ def test_compiled_kernel_matches_a_lone_tensor_launch(grad_dtype, has_scale, div
         {
             "HAS_GRAD_SCALE": has_scale,
             "HAS_SKIP": has_skip,
-            "TABLE_SIZE": _MAX_TENSORS_PER_LAUNCH
-            if divmod(target.arch, 10) in _MULTI_TENSOR_LAUNCH_CAPABILITIES
-            else 1,
+            "TABLE_SIZE": _MULTI_TENSOR_LAUNCH_CAPABILITIES.get(divmod(target.arch, 10), 1),
             "BLOCKS_PER_PROGRAM": _BLOCKS_PER_PROGRAM,
             "BLOCK_SIZE": SR_BLOCK_SIZE,
             **specialization,

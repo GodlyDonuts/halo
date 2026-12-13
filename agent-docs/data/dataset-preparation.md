@@ -92,6 +92,8 @@ Baked labels are authoritative at training time. The SFT script disables runtime
 
 So `train_on_completions_only` in the training config cannot change them; it is validated instead, and a value disagreeing with the baked labels raises at startup. The collator only pads the stored labels (VLM uses `PreprocessedVLMDataCollator`).
 
+For flat preprocessed text rows using the one-document varlen collator, the SFT training loader reads the stored token columns as NumPy arrays. The collator pads the same token IDs and labels and produces the same layout fields.
+
 Offline-packed data (`--pack_sequences`) still needs per-document position IDs at collation, so the SFT script selects the packing collator from `metadata.packed` instead of the config flag. TRL-side packing stays off either way.
 
 ## Usage

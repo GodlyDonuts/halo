@@ -55,6 +55,7 @@ class PlanContext:
     ep_group_size: int
     looped_layers: bool
     fingerprint: dict[str, Any] = field(default_factory=dict)
+    retained_decoder_layers_configured: bool = False
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,10 @@ def refusal_reasons(ctx: PlanContext) -> list[str]:
         )
     if ctx.every_n_layers_configured:
         reasons.append("gradient_checkpointing_kwargs sets every_n_layers: an explicit policy is never overridden")
+    if ctx.retained_decoder_layers_configured:
+        reasons.append(
+            "gradient_checkpointing_kwargs sets retain_decoder_layers: an explicit policy is never overridden"
+        )
     if ctx.offload:
         reasons.append("activation offload holds the checkpoints on the host, so device readings do not price them")
     if ctx.pp_size > 1:

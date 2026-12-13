@@ -4,25 +4,35 @@ toolkit causal-LM spec installs, and the fused head loss a caller scoring hidden
 from __future__ import annotations
 
 import functools
+import logging
 from collections.abc import Callable
+from importlib import import_module
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import triton
 from liger_kernel.transformers import LigerCrossEntropyLoss
 from liger_kernel.transformers.functional import liger_fused_linear_cross_entropy
 from liger_kernel.transformers.model.loss_utils import LigerForCausalLMLoss, unpack_cross_entropy_result
 from liger_kernel.transformers.model.output_classes import LigerMoeCausalLMOutputWithPast
 from transformers.loss import loss_utils
 
+from halo.env import env_flag
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX, chunked_token_sum, cross_entropy_sum, logit_chunk_rows
 from halo.models.head_transform import HeadTransform, resolve_head_transform, resolve_head_transform_spec
 from halo.models.introspection.config_access import get_config_field
 from halo.models.introspection.unwrapping import base_transformers_model
+from halo.models.kernel_warmups import register_load_warmup
 from halo.models.upstream.upstream_guard import resolve_cache_name, takes_legacy_cache_names
+from halo.runtime.ranks import launcher_global_world_size
+
+logger = logging.getLogger(__name__)
 
 # Captured before any patch so the CPU / unsupported-kwarg fallback below cannot recurse.
 _TORCH_CROSS_ENTROPY = F.cross_entropy
+_FROZEN_HEAD_LOGITS_BYTES = 256 * 1024**2
+_MAX_FROZEN_HEAD_CHUNK_MULTIPLIER = 32
 
 
 @functools.lru_cache(maxsize=1)
@@ -92,6 +102,73 @@ def patch_loss_utils_cross_entropy() -> None:
     loss_utils.nn = _LOSS_UTILS_NN
 
 
+def _warm_frozen_lightning_loss(device: torch.device) -> None:
+    """Exercise the unchanged Liger sum, token accuracy and normalized backward on aligned BF16 rows."""
+    hidden = torch.zeros((1, 16, 2688), device=device, dtype=torch.bfloat16, requires_grad=True)
+    # Both vocabularies select Liger's 32768-column maximum tile. The vocabulary is a runtime argument.
+    weight = hidden.new_zeros((32768, 2688))
+    # Liger's one-column label shift remains a view on one row, and becomes an aligned copy on two.
+    for batch in (1, 2):
+        labels = hidden.new_zeros((batch, 16 // batch), dtype=torch.long)
+        result = LigerForCausalLMLoss(
+            hidden_states=hidden.view(batch, -1, 2688),
+            lm_head_weight=weight,
+            labels=labels,
+            hidden_size=2688,
+            num_items_in_batch=16 - batch,
+            return_token_accuracy=True,
+            chunk_mem_const=32,
+        )
+        loss, _, token_accuracy, _ = unpack_cross_entropy_result(result)
+        if token_accuracy is None or token_accuracy.ndim != 0 or token_accuracy.device != hidden.device:
+            raise RuntimeError("Expected scalar token accuracy on the Lightning warmup device.")
+        torch.autograd.grad(loss, hidden)
+    logger.info("Lightning warmed the native frozen Liger loss and its scaled backward on %s.", device)
+
+
+def _lightning_loss_plan(config, dtype):
+    if (
+        not env_flag("HALO_NEMOTRON_QAT_FP8")
+        or not env_flag("HALO_NEMOTRON_FROZEN_HEAD_CHUNKS")
+        or getattr(config, "model_type", None) != "nemotron_h"
+        or (config.hidden_size, config.vocab_size) != (2688, 131072)
+        or dtype != torch.bfloat16
+        or launcher_global_world_size() != 1
+        or torch.cuda.device_count() != 1
+        or not _is_hopper(torch.device("cuda", 0))
+    ):
+        return ()
+    return (functools.partial(_warm_frozen_lightning_loss, torch.device("cuda", 0)),)
+
+
+def patch_fused_loss_count_specialization() -> None:
+    """Keep runtime loss counts from selecting a second Liger kernel on Hopper."""
+    if not torch.cuda.is_available() or not _is_hopper(torch.device("cuda", torch.cuda.current_device())):
+        return
+    register_load_warmup(_lightning_loss_plan)
+    cross_entropy = import_module("liger_kernel.ops.cross_entropy")
+    fused_loss = import_module("liger_kernel.ops.fused_linear_cross_entropy")
+    original = cross_entropy.liger_cross_entropy_kernel
+    current = fused_loss.liger_cross_entropy_kernel
+    counts = ("n_non_ignore", "sum_non_ignore_weight")
+    if current is not original:
+        if current.fn is original.fn and all(name in current.do_not_specialize_on_alignment for name in counts):
+            return
+        raise RuntimeError("Unexpected Liger fused-loss kernel binding.")
+    if not set(counts).issubset(original.arg_names):
+        raise RuntimeError("Liger fused-loss kernel count arguments changed.")
+    # Divisibility does not affect the calculations. Preserve Triton's separate specialization for the value one.
+    fused_loss.liger_cross_entropy_kernel = triton.jit(
+        original.fn,
+        version=original.version,
+        do_not_specialize=original.do_not_specialize,
+        do_not_specialize_on_alignment=(*original.do_not_specialize_on_alignment, *counts),
+        debug=original.debug,
+        noinline=original.noinline,
+        launch_metadata=original.launch_metadata,
+    )
+
+
 def _resolve_fused_scoring(model: nn.Module, skip_logits: bool | None, has_labels: bool) -> tuple[bool, HeadTransform]:
     """Whether a forward scores through the fused loss (unset, a training forward with labels does), and the family's
     head transform; checked before the backbone runs."""
@@ -127,6 +204,71 @@ def _resolve_router_logits_flag(model: nn.Module, explicit: bool | None, router_
     return True if requested else None
 
 
+def frozen_head_chunk_multiplier(rows: int, width: int, vocab: int, itemsize: int) -> int:
+    """Bound the extra logits allocation using Liger's power-of-two row rounding."""
+    max_rows = _FROZEN_HEAD_LOGITS_BYTES // (vocab * itemsize)
+    if rows < 1 or max_rows < 1:
+        return 1
+    max_rows = 1 << (max_rows.bit_length() - 1)
+    minimum_chunks = (rows + max_rows - 1) // max_rows
+    if minimum_chunks == 1:
+        return _MAX_FROZEN_HEAD_CHUNK_MULTIPLIER
+    # Liger sets its row divisor to ceil(vocab / (width * multiplier)).
+    max_multiplier = (vocab - 1) // (width * (minimum_chunks - 1))
+    return max(1, min(_MAX_FROZEN_HEAD_CHUNK_MULTIPLIER, max_multiplier))
+
+
+@functools.cache
+def _is_hopper(device: torch.device) -> bool:
+    return device.type == "cuda" and torch.cuda.get_device_capability(device) == (9, 0)
+
+
+class _SupervisedRows(torch.autograd.Function):
+    """Gather unique rows for the frozen head and scatter their cotangents without atomics."""
+
+    @staticmethod
+    def forward(ctx, hidden, rows, padded):
+        ctx.save_for_backward(rows)
+        ctx.shape = hidden.shape
+        flat = hidden.reshape(-1, hidden.size(-1))
+        active = flat.new_empty((padded, flat.size(1)))
+        torch.index_select(flat, 0, rows, out=active[: rows.numel()])
+        if padded != rows.numel():
+            active[rows.numel() :].zero_()
+        return active
+
+    @staticmethod
+    @torch.autograd.function.once_differentiable
+    def backward(ctx, gradient):
+        (rows,) = ctx.saved_tensors
+        output = gradient.new_zeros(ctx.shape)
+        output.view(-1, output.size(-1)).index_copy_(0, rows, gradient[: rows.numel()])
+        return output, None, None
+
+
+def _supervised_input(hidden, labels, shifted, ignore):
+    """Keep the original next-token shift within each document batch before flattening."""
+    if shifted is None:
+        if labels is None or labels.shape != hidden.shape[:-1]:
+            raise ValueError("Supervised head requires full-length labels.")
+        shifted = F.pad(labels, (0, 1), value=ignore)[..., 1:]
+    if shifted.shape != hidden.shape[:-1] or shifted.dtype != torch.long or shifted.device != hidden.device:
+        raise ValueError("Expected aligned int64 causal targets on the hidden-state device.")
+    targets = shifted.reshape(-1)
+    rows = torch.nonzero(targets != ignore, as_tuple=True)[0]
+    count = rows.numel()
+    if not count:
+        raise ValueError("Supervised head found no scored labels.")
+    # Avoid a short GEMM tail. An incomplete final tile can change BF16 dHidden rounding.
+    padded = min(targets.numel(), (count + 1023) // 1024 * 1024)
+    logger.info("Lightning supervised head %d valid rows of %d rounded to %d.", count, targets.numel(), padded)
+    if padded == targets.numel():
+        return hidden, shifted.contiguous()
+    selected = targets.new_full((padded,), ignore)
+    torch.index_select(targets, 0, rows, out=selected[:count])
+    return _SupervisedRows.apply(hidden, rows, padded), selected
+
+
 def _fused_causal_lm_loss(
     model: nn.Module, transform, hidden_states: torch.Tensor, labels, shift_labels, kwargs: dict
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
@@ -144,13 +286,52 @@ def _fused_causal_lm_loss(
     fused_hidden_states = transform.scale_hidden(hidden_states)
     if transform.logit_scale is not None:
         fused_hidden_states = fused_hidden_states * transform.logit_scale
+    weight = model.lm_head.weight
+    if (
+        env_flag("HALO_NEMOTRON_FROZEN_HEAD_CHUNKS")
+        and get_config_field(model.config, "model_type") == "nemotron_h"
+        and not weight.requires_grad
+        and "chunk_mem_const" not in kwargs
+        and fused_hidden_states.dtype == weight.dtype == torch.bfloat16
+        and _is_hopper(weight.device)
+    ):
+        vocab, width = weight.shape
+        chunks = frozen_head_chunk_multiplier(
+            fused_hidden_states.numel() // width, width, vocab, weight.element_size()
+        )
+        kwargs = {**kwargs, "chunk_mem_const": chunks}
+    if env_flag("HALO_NEMOTRON_ACTIVE_HEAD") and fused_hidden_states.numel() >= 8192 * weight.size(1):
+        if (
+            not env_flag("HALO_NEMOTRON_FROZEN_HEAD_CHUNKS")
+            or get_config_field(model.config, "model_type") != "nemotron_h"
+            or not model.training
+            or not torch.is_grad_enabled()
+            or not fused_hidden_states.requires_grad
+            or weight.requires_grad
+            or fused_hidden_states.dtype != weight.dtype
+            or weight.dtype != torch.bfloat16
+            or fused_hidden_states.ndim != 3
+            or fused_hidden_states.shape[-1] != weight.shape[1]
+            or kwargs.get("return_predicted_tokens")
+            or kwargs.get("return_z_loss")
+            or kwargs.get("reduction", "mean") == "none"
+            or kwargs.get("use_token_scaling")
+            or not _is_hopper(weight.device)
+        ):
+            raise RuntimeError(
+                "The supervised Lightning head requires a frozen BF16 Hopper projection and scalar SFT loss."
+            )
+        fused_hidden_states, shift_labels = _supervised_input(
+            fused_hidden_states, labels, shift_labels, kwargs.get("ignore_index", LABEL_IGNORE_INDEX)
+        )
+        labels = None
     result = LigerForCausalLMLoss(
         hidden_states=fused_hidden_states,
-        lm_head_weight=model.lm_head.weight,
+        lm_head_weight=weight,
         labels=labels,
         shift_labels=shift_labels,
         # Off the head, as a composite wrapper's `config.hidden_size` is the wrapper's.
-        hidden_size=model.lm_head.weight.shape[-1],
+        hidden_size=weight.shape[-1],
         **kwargs,
     )
     loss, _, token_accuracy, _ = unpack_cross_entropy_result(result)

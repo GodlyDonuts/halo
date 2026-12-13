@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 
 import torch
-from peft.tuners.lora.layer import Conv1d, Conv2d, Conv3d, Embedding, Linear, LoraLayer, ParamWrapper
+from peft.tuners.lora.layer import Conv1d, Conv2d, Conv3d, Embedding, Linear, LoraLayer, LoraVariant, ParamWrapper
 from peft.tuners.lora.variants import (
     DoraConv1dVariant,
     DoraConv2dVariant,
@@ -25,6 +25,28 @@ _CONV_LORA_LAYERS = (Conv1d, Conv2d, Conv3d)
 
 # ``id`` of each base tensor a LoRA merge rewrites → the layers folding into it (:func:`lora_fold_targets`).
 LoraFolds = dict[int, list[LoraLayer]]
+
+
+class LoraLinearForwardVariant(LoraVariant):
+    """A PEFT linear dispatch whose adapter still uses the vanilla weight delta."""
+
+    @staticmethod
+    def init(module, adapter_name):
+        return None
+
+    @staticmethod
+    def merge_safe(module, active_adapter, orig_weight):
+        orig_weight += module.get_delta_weight(active_adapter).to(orig_weight.dtype)
+        return orig_weight
+
+    @staticmethod
+    def merge_unsafe(module, active_adapter, orig_weight):
+        orig_weight.data += module.get_delta_weight(active_adapter)
+
+    @staticmethod
+    def unmerge(module, active_adapter, orig_weight):
+        orig_weight.data -= module.get_delta_weight(active_adapter).to(orig_weight.dtype)
+        return orig_weight.data
 
 
 def has_adapter_layers(model: torch.nn.Module) -> bool:
@@ -56,14 +78,19 @@ def _adapters_to_fold(layer: LoraLayer) -> list[str]:
     ]
 
 
+def _lora_weight_variant(layer: LoraLayer, adapter: str) -> LoraVariant | None:
+    variant = layer.lora_variant.get(adapter)
+    return None if isinstance(variant, LoraLinearForwardVariant) else variant
+
+
 def _unfoldable(layer: BaseTunerLayer) -> str | None:
     if type(layer) not in _FOLDABLE_LORA_LAYERS:
         return f"tuner layer {type(layer).__name__}"
     if isinstance(layer, _CONV_LORA_LAYERS) and layer.get_base_layer().groups > 1:
         return f"grouped {type(layer).__name__}"
-    variants = [layer.lora_variant[adapter] for adapter in _adapters_to_fold(layer) if adapter in layer.lora_variant]
+    variants = [_lora_weight_variant(layer, adapter) for adapter in _adapters_to_fold(layer)]
     foldable = (DoraLinearVariant, DoraEmbeddingVariant, DoraConv1dVariant, DoraConv2dVariant, DoraConv3dVariant)
-    unknown = [variant for variant in variants if not isinstance(variant, foldable)]
+    unknown = [variant for variant in variants if variant is not None and not isinstance(variant, foldable)]
     return f"{type(unknown[0]).__name__} adapter" if unknown else None
 
 
@@ -154,7 +181,7 @@ def lora_fold_targets(model: torch.nn.Module) -> LoraFolds:
         adapters = _adapters_to_fold(module)
         if not adapters:
             continue
-        if len(adapters) > 1 and any(adapter in module.lora_variant for adapter in adapters):
+        if len(adapters) > 1 and any(_lora_weight_variant(module, adapter) is not None for adapter in adapters):
             raise ValueError(
                 f"{name}: folds {len(adapters)} active adapters {adapters}, one with a LoRA variant (DoRA). PEFT's "
                 f"merge computes a variant against the layer's base weight with the adapters merged before it taken "
@@ -176,7 +203,7 @@ def adapter_tensors_replaced(
     """``adapter``'s B bias, A and B weights and DoRA magnitude seen through ``replace`` inside the block, as PEFT's
     delta and merge read them."""
     holders = [(layer.lora_A[adapter], "weight"), (layer.lora_B[adapter], "weight"), (layer.lora_B[adapter], "bias")]
-    if adapter in layer.lora_variant:
+    if _lora_weight_variant(layer, adapter) is not None:
         holders.append((layer.lora_magnitude_vector[adapter], "weight"))
     originals = [(module, name, getattr(module, name)) for module, name in holders]
     for module, name, original in originals:
@@ -218,13 +245,13 @@ def lora_folded(
                 if not folds_weight:
                     if layer.lora_bias.get(adapter):
                         folded += layer.lora_B[adapter].bias * layer.scaling[adapter]
-                elif adapter in layer.lora_variant:
+                elif (variant := _lora_weight_variant(layer, adapter)) is not None:
                     # A variant merges from the layer's own base weight, so the running fold stands in for it. Its
                     # merge caches what an unmerge needs, re-caching the adapters merged before it as it merges them
                     # again, and there is no unmerge here.
                     cached = dict(layer._caches)
                     with _base_weight_replaced(layer, folded):
-                        folded = layer.lora_variant[adapter].merge_safe(layer, adapter, folded)
+                        folded = variant.merge_safe(layer, adapter, folded)
                     layer._caches.clear()
                     layer._caches.update(cached)
                 else:

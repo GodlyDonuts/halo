@@ -386,7 +386,8 @@ class BalancingBiasCallback(MoELoadMetricsBase):
         model = kwargs.get("model")
         if model is None:
             return
-        routers = list(iter_balancing_routers(model))
+        fixed = vars(model).get("_halo_static_sft")
+        routers = fixed.step_routers(model) if fixed is not None else list(iter_balancing_routers(model))
         if not routers:
             return
 

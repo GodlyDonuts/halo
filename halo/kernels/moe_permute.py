@@ -54,22 +54,60 @@ def _weighted_unpermute_bwd_kernel(
     grad_out_stride,
     weight_grad,
     BLOCK_H: tl.constexpr,
+    REPLACE: tl.constexpr = False,
 ):
     # One program per sorted row j: grad_expert[j] = w[j] * grad_out[tok[j]], grad_w[j] = <grad_out[tok[j]], y[j]>.
     row = tl.program_id(0).to(tl.int64)
     token = tl.load(token_idx_ptr + row).to(tl.int64)
-    weight = tl.load(weight_ptr + row).to(tl.float32)
+    if grad_expert_ptr is not None or REPLACE:
+        weight = tl.load(weight_ptr + row).to(tl.float32)
     dot = tl.zeros((BLOCK_H,), dtype=tl.float32)
     for start in range(0, hidden, BLOCK_H):
         cols = start + tl.arange(0, BLOCK_H)
         mask = cols < hidden
-        grad = tl.load(grad_out_ptr + token * grad_out_stride + cols, mask=mask, other=0.0).to(tl.float32)
-        tl.store(grad_expert_ptr + row * hidden + cols, grad * weight, mask=mask)
+        if REPLACE:
+            # The aligned Lightning gradient has a fixed contiguous row stride.
+            grad = tl.load(grad_out_ptr + token * 2688 + cols, mask=mask, other=0.0).to(tl.float32)
+        else:
+            grad = tl.load(grad_out_ptr + token * grad_out_stride + cols, mask=mask, other=0.0).to(tl.float32)
+        if grad_expert_ptr is not None:
+            tl.store(grad_expert_ptr + row * hidden + cols, grad * weight, mask=mask)
         if weight_grad:
             y = tl.load(expert_out_ptr + row * hidden + cols, mask=mask, other=0.0).to(tl.float32)
             dot += grad * y
+            if REPLACE:
+                # This program owns the entire row. Use the original address for both
+                # ops so the compiler sees the read-before-write dependency.
+                tl.static_assert(grad_expert_ptr is None)
+                tl.store(expert_out_ptr + row * hidden + cols, grad * weight, mask=mask)
     if weight_grad:
         tl.store(grad_weight_ptr + row, tl.sum(dot, axis=0))
+
+
+def routed_gate_gradient(grad, output, tokens, gates, *, replace=False):
+    """Compute the routing derivative and optionally recycle the leased W2 rows for dX."""
+    rows, hidden = output.shape
+    if replace and (
+        hidden != 2688
+        or rows != grad.size(0) * 6
+        or grad.shape != (rows // 6, hidden)
+        or tokens.shape != gates.shape
+        or gates.shape != (rows,)
+        or tokens.dtype != torch.int64
+        or output.requires_grad
+        or output.untyped_storage().data_ptr() == grad.untyped_storage().data_ptr()
+        or any(t.dtype != torch.bfloat16 for t in (grad, output, gates))
+        or any(
+            t.device != grad.device or not t.is_contiguous() or t.data_ptr() % 16
+            for t in (grad, output, tokens, gates)
+        )
+    ):
+        raise ValueError("Expected leased contiguous Lightning W2 rows and aligned token gradients.")
+    result = grad.new_empty(rows, dtype=gates.dtype if replace else torch.float32)
+    _weighted_unpermute_bwd_kernel[(rows,)](
+        grad, output, gates, tokens, None, result, hidden, grad.stride(0), 1, BLOCK_H=_BLOCK_H, REPLACE=replace
+    )
+    return result.to(gates.dtype)
 
 
 def build_inv_map(sorted_token_idx: torch.Tensor, recv_N: int, width: int) -> torch.Tensor:

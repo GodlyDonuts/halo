@@ -122,6 +122,8 @@ class EPLayersMixin:
             return
         reject_ep_gradient_checkpointing(ep_layers)
         gc_kwargs = self.args.gradient_checkpointing_kwargs or {}
+        if gc_kwargs.get("retain_decoder_layers") and config.pp_size > 1:
+            raise ValueError("retain_decoder_layers requires the full text decoder on each rank.")
         model_config = getattr(self._top_level_model(), "config", None)
         use_reentrant = resolve_use_reentrant(config, model_config, gc_kwargs.get("use_reentrant"))
         # Explicit where nothing forces reentrancy too: the PP stage's checkpoint takes the value as given.

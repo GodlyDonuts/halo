@@ -18,8 +18,9 @@ from datasets import Dataset, DatasetDict
 PartialState()
 
 from halo.data.collators.packing import DataCollatorForCompletionOnlyLMWithPacking, DataCollatorWithPacking
+from halo.data.collators.padded import DataCollatorForLanguageModelingWithVarlen
 from halo.data.preprocessed.metadata import load_preprocessed_metadata
-from scripts.training.sft import _prepare_text_data
+from scripts.training.sft import _format_preprocessed_training_rows, _prepare_text_data
 
 PAD = 0
 EOS = 1
@@ -170,6 +171,40 @@ def test_preprocessed_baked_labels_are_authoritative():
         "preprocessed data selected the completion-masking collator — baked labels would be overwritten"
     )
     assert _prepare_preprocessed(packed=False, train_on_completions_only=True) is None
+
+
+def test_preprocessed_arrow_format_preserves_collated_tokens_and_layout():
+    rows = Dataset.from_dict(
+        {
+            "input_ids": [[20, 30, EOS], [10, EOS]],
+            "attention_mask": [[1, 1, 1], [1, 1]],
+            "labels": [[IGNORE, 30, EOS], [IGNORE, EOS]],
+        }
+    )
+    collator = DataCollatorForLanguageModelingWithVarlen(pad_token_id=PAD)
+    candidate = _format_preprocessed_training_rows(rows, collator)
+    assert candidate.format["type"] == "numpy"
+    assert rows.format["type"] is None
+    for indices in ([0], [1, 0]):
+        base = collator(rows.__getitems__(indices))
+        converted = collator(candidate.__getitems__(indices))
+        assert base.keys() == converted.keys()
+        for key, value in base.items():
+            if isinstance(value, torch.Tensor):
+                torch.testing.assert_close(value, converted[key], rtol=0, atol=0)
+            else:
+                assert type(value) is type(converted[key])
+                assert value == converted[key]
+
+
+def test_preprocessed_arrow_format_respects_existing_format_and_other_collators():
+    rows = Dataset.from_dict({"input_ids": [[20, EOS]], "labels": [[IGNORE, EOS]]})
+    formatted = rows.with_format("torch")
+    collator = DataCollatorForLanguageModelingWithVarlen(pad_token_id=PAD)
+    assert _format_preprocessed_training_rows(formatted, collator) is formatted
+    assert _format_preprocessed_training_rows(rows, None) is rows
+    annotated = rows.add_column("document_ids", [[0, 0]])
+    assert _format_preprocessed_training_rows(annotated, collator) is annotated
 
 
 if __name__ == "__main__":

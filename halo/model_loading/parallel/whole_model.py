@@ -30,6 +30,7 @@ from halo.models.attention.sdpa_flex_sliding import warm_flex_sliding_kernels
 from halo.models.attention.tree import warm_tree_kernels
 from halo.models.attention.tree_plan import FullAttentionForm
 from halo.models.introspection.config_access import set_config_field_run_scoped
+from halo.models.kernel_warmups import warm_during_load
 from halo.runtime.consensus import DeferredRankFailure, barrier_on_exit
 from halo.runtime.load_coordination import joined_node_load
 from halo.runtime.ranks import get_global_world_size
@@ -76,7 +77,18 @@ def load_whole_model(
     from_pretrained_kwargs.setdefault("device_map", "cpu")
     precision_guard = DeferredRankFailure(f"FP32-master checkpoint load from {source.name}")
     what = f"Model build from {model_class.__name__} config" if random_init else f"{load_phase} from {source.name}"
-    with joined_node_load(what, pc.max_concurrent_loading):
+    with (
+        joined_node_load(what, pc.max_concurrent_loading),
+        warm_during_load(
+            from_pretrained_kwargs.get("config"),
+            from_pretrained_kwargs.get("dtype"),
+            enabled=not random_init
+            and not place_on_device
+            and ep_config is not None
+            and from_pretrained_kwargs.get("device_map") == {"": 0}
+            and from_pretrained_kwargs.get("quantization_config") is None,
+        ),
+    ):
         if random_init:
             # Only the arguments a config build takes: the rest name a checkpoint, and there is none.
             model = build_keyed_model(

@@ -68,6 +68,19 @@ On 8× B300 (the 1.3.0rc2 Blackwell image with transformers 5.24.1), the LoRA, S
 
 Every grad norm was finite. The folded save of a 20-step LoRA run equals a fold of that run's saved adapter onto the release: the 5,888 expert tensors, the 23 router biases and the 262 untouched tensors bit for bit, and the 70 PEFT-folded projections within 4.9e-4.
 
+## Asynchronous checkpoint inputs
+
+Set `HALO_NEMOTRON_ASYNC_CHECKPOINT_INPUTS=1` for BF16 Lightning EP1 SFT on a single H100 PCIe. It supports 32,768 tokens at batch one and 16,384 tokens at batch two. Keep `gradient_checkpointing_kwargs.use_reentrant: true` and `gradient_checkpointing_kwargs.offload: true`. The run checkpoints all 52 decoder blocks and takes one microbatch per update.
+
+The training setup reserves one pinned host input per block and two CUDA buffers in each copy direction. Copies overlap execution on their own streams. The native reentrant checkpoint keeps its RNG handling and other saved inputs. This transport reserves 8.53 GiB on the host and 672 MiB on the GPU. Keep native host checkpointing enabled and TRL activation offloading off.
+
+For routed replay with this transport, set `HALO_NEMOTRON_TMA_GROUPED_LORA=1`,
+`HALO_NEMOTRON_RETAIN_ROUTED_UP=1`, `HALO_NEMOTRON_PINNED_ROUTED_DOWN=1`,
+`HALO_NEMOTRON_PACKED_ROUTED_DROPOUT=1` and a positive
+`HALO_NEMOTRON_WIDE_UP_ARENA_MIB`. This combination exposes the validated reentrant
+scope to both routed projections. Partial combinations, compact W1 and router logits
+retention are rejected. See [the W2 staging options](../optimization/grouped-gemm.md#wide-routed-up-cache-on-hopper).
+
 ## Methods
 
 - **SFT:** full fine-tuning or LoRA, on text (`text_only_model: true` on Super VL, the recipes) or images (the composite).
@@ -83,8 +96,17 @@ Every grad norm was finite. The folded save of a 20-step LoRA run equals a fold 
 `apply_nemotron_h_patches` (`halo/models/families/nemotron_h.py`) replaces upstream's module-level scan and leaves the mixer's forward in place:
 
 - **Per-group scan.** A group's heads share B and C, which upstream copies per head. The output matches upstream's to 1e-7. On one layer and one GPU at 8,192 tokens it takes 31.8 ms against 34.7 ms and 5.23 GiB of scan memory against 8.29 GiB, by arithmetic about 1.05× faster over a step. Autocast is off inside it, as it would run this fp32 body in bf16.
-- **Documents.** A row holding several documents scans each from a zero state, with its chunks counted from its first token. Documents share a padded batch while it costs at most 1.25× their tokens.
-- **No fused kernel.** The patch pins `mamba2_split_conv1d_scan_combined` off, so a later `mamba-ssm` install cannot read `in_proj` and `out_proj` past their adapters or refuse `seq_idx`.
+- **Documents.** A row holding several documents scans each from a zero state, with its chunks counted from its first token. Documents share a padded batch while it costs at most 1.25× their tokens. Chunk-aligned inputs use views for the scan operands.
+- **Tiled Hopper scan.** `HALO_NEMOTRON_MAMBA_KERNELS=1` enables an FP32 causal contraction that builds decay tiles in registers and a linear recurrence over chunk states. The gated RMS norm fuses SiLU, gating, and the group reduction for FP32 scan outputs with BF16 or FP32 gates and weights. Halo warms the forward and backward at model load.
+- **Fused scan output.** `HALO_NEMOTRON_MAMBA_EPILOGUE=1` reads the grouped off-diagonal projection in its original strides and writes each real token after scaling, diagonal addition, and the residual. The backward accumulates the residual-scale gradient only when that parameter trains.
+- **Affinity in the causal tile.** `HALO_NEMOTRON_MAMBA_FUSED_DIAGONAL=1` computes a B/C affinity tile with BF16 inputs and FP32 accumulation, then uses it for two heads. The FP32 diagonal backward recomputes the affinity. Its decay gradient stores the two boundary segments and the interior contribution of each causal tile pair.
+- **Tensor Core diagonal.** `HALO_NEMOTRON_MAMBA_BF16_DIAGONAL=1` rounds the diagonal matrix-product operands to BF16. For Lightning's layout on Hopper, the backward reuses each affinity band across the group's heads and stores only the causal bands of its affinity gradient. The B and C products use two BF16 terms of that gradient. Accumulators, per-head rates, decay reductions, and carried states stay FP32.
+- **State projections.** `HALO_NEMOTRON_MAMBA_BF16_STATE_PROJECTIONS=1` uses BF16 batched GEMM for the chunk summary and off-diagonal projection. For head widths up to 64 on Hopper, the summary combines the FP32 decay multiply with the BF16 input pack and computes the value and decay gradients in one kernel. The recurrence and its gradients use FP32 states. The off-diagonal backward writes its gradient in the contiguous layout the recurrence consumes. Both projections return FP32 gradients to B/C for accumulation with the diagonal gradients.
+- **Input scaling.** On Hopper, the fused scan scales Lightning's strided BF16 input directly for an 8,192-token row or a supported batch with the scan norm enabled. One backward kernel reads the state-summary adjoint from GEMM and joins it with the diagonal and residual gradients in FP32. It rounds the input gradient to BF16 once and sums the 64 time-step gradient products in PyTorch's original order. Halo warms both residual dtypes at model load.
+- **State-summary backward.** With `HALO_NEMOTRON_MAMBA_BF16_SUMMARY_ADJOINT=1`, the fused 8K and wide checkpoint scans write the recurrence gradient in the BF16 layout consumed by the state-summary GEMM. The recurrence accumulates in FP32 and rounds at the existing BF16 boundary. Halo warms the path before training.
+- **Scan and gated norm.** `HALO_NEMOTRON_MAMBA_SCAN_NORM=1` joins the FP32 scan output and gated RMS norm at 8,192 tokens and batch one on a single Hopper GPU. The same path accepts four 4,096-token rows with the native convolution and gate batch strides. The fused forward writes the BF16 projection input directly. The backward sends the FP32 scan gradient to the diagonal and input-scaling adjoints and writes the off-diagonal and decay gradients in the same launch. `HALO_NEMOTRON_MAMBA_BF16_OFF_ADJOINT=1` lets that backward round the off-diagonal gradient directly into the native BF16 GEMM operand when the norm is its only consumer. The recurrence and decay gradient stay in FP32. Halo warms both residual dtypes at load when the scan, epilogue, fused diagonal, BF16 diagonal, and BF16 state projection flags are on. The mixer uses its standard path for packed rows or a cache. Set `HALO_NEMOTRON_MAMBA_EXTENDED_SCAN_NORM=1` alongside it to opt into the same norm and BF16 off-diagonal adjoint at 1K × 17, 2K × 9, 8K × 2, 16K × 1, 16K × 2 and 32K × 1.
+- **Checkpoint carry.** With the direct norm, BF16 off-diagonal and summary adjoints, `HALO_NEMOTRON_MAMBA_DUAL_CARRY_PACK=1` emits the BF16 GEMM operand inside the FP32 recurrence. At 1K × 17, 2K × 9, 4K × 4, 8K × 2, 16K × 1, 16K × 2 and 32K × 1 a stateless forward without gradients can omit the FP32 output history and the last recurrence update. Replay keeps the full FP32 history for the decay gradient. Requests for a final state and packed documents stay on the ordinary scan.
+- **Projection adapters.** The patch pins `mamba2_split_conv1d_scan_combined` off so the mixer calls `in_proj` and `out_proj` as modules and passes `seq_idx` through its document-aware scan.
 - **Time-step limit.** The mixer takes the config's `time_step_limit`: Super VL declares (0, inf), and Lightning declares none, so the class default (0, inf) applies. Both engines run their prefill at (0, inf) without reading the field. Upstream clamps at `time_step_min` 0.001 instead. In four of Super VL's Mamba layers on 8,192 tokens, 11–20% of the time steps sit below that floor, and the two clamps move a layer's output by 0.6–5.7% rel L2. Scoring the same weights on real text, one run per length, upstream's floor reads 0.05–0.09 nats higher on Super VL from 8k to 50k tokens and 0.11 higher on Lightning at 8k.
 - **Radio's `lambda1`.** It stays a buffer at 1.0: the release stores none and neither engine reads one, so a trained value would serve as 1.0.
 
@@ -101,14 +123,14 @@ The conv runs `causal_conv1d`, which takes `seq_idx` on CUDA. Under reentrant ch
 
 ![A forward and backward at EP8 and 8,192 tokens per rank, split by block kind: Super VL takes 2.54 s at 3,226 tok/s per rank, 64.8% Mamba and 32.6% MoE; Lightning takes 0.766 s at 10,694 tok/s per rank, 58.0% Mamba and 36.2% MoE; attention and the head take the rest](../assets/benchmarks/nemotron_block_time.png)
 
-At 8,192 the Mamba layers take 64.8% of that step, MoE 32.6%, attention 1.6% and the head 1.0%. The scan runs in fp32, and a full-precision fp32 GEMM runs at about 69 TFLOP/s against about 1,400 TFLOP/s sustained in bf16 (measured on one B300, [GPU Training Theory, The arithmetic rate](../reference/gpu-training-theory.md#the-arithmetic-rate)). No native scan kernel ships. TF32 would take the step to 1.13× of upstream's body at 3e-4 output error per layer, and stays off. MFU costs a Mamba layer by its parameters (`6N`), with no term for the scan, so a low MFU here means the scan. A whole training step adds the optimizer and the reduce: [Memory](#memory) gives those rates.
+At 8,192 the Mamba layers take 64.8% of that step, MoE 32.6%, attention 1.6% and the head 1.0%. The scan runs in fp32. A full-precision fp32 GEMM runs at about 69 TFLOP/s against about 1,400 TFLOP/s sustained in bf16 (measured on one B300, [GPU Training Theory, The arithmetic rate](../reference/gpu-training-theory.md#the-arithmetic-rate)). TF32 would take the step to 1.13× of upstream's body at 3e-4 output error per layer, and stays off. MFU costs a Mamba layer by its parameters (`6N`), with no term for the scan, so a low MFU here means the scan. A whole training step adds the optimizer and the reduce. [Memory](#memory) gives those rates.
 
 ## EP layer
 
 `EPNemotronHMoELayer` (`halo/distributed/expert_parallel/families/nemotron_h.py`) over `EPGroupLimitedMoELayerBase`:
 
 - **Wire.** The latent travels between ranks, so `fc1_latent_proj` and `fc2_latent_proj` stay replicated around the dispatch. Routing reads the hidden state, in fp32 from the router's bf16 weight.
-- **Experts.** `up_proj` and `down_proj` with no gate, on the grouped kernel: two calls per layer. Autocast is off around `relu2`, which it would return in fp32 where `grouped_mm` casts nothing back. Keep `use_grouped_gemm` on: the stock per-expert loop's backward takes 2.0–2.2 s per layer at every length, against 14 ms grouped at 8,192.
+- **Experts.** `up_proj` and `down_proj` with no gate, on the grouped kernel: two calls per layer. Autocast is off around `relu2`, which it would return in fp32 where `grouped_mm` casts nothing back. On Hopper, contiguous grouped expert activations fuse the ReLU and square and warm both directions at load. Keep `use_grouped_gemm` on: the stock per-expert loop's backward takes 2.0–2.2 s per layer at every length, against 14 ms grouped at 8,192. See [Lightning grouped LoRA on Hopper](../optimization/grouped-gemm.md#lightning-grouped-lora-on-hopper) for the optional single-rank routed projection.
 - **Layouts.** `ep8` is the production shape on 8 GPUs, 64 experts per rank. `ep4` on 8 GPUs is rejected by the [single-domain rule](../parallelism/README.md#supported-combinations). By arithmetic `ep2` fits LoRA only. A dispatch across NVLink domains is bounded by the [DeepEP token ceiling](../infrastructure/deepep.md#dispatch-token-ceiling). Pure ETP and EP+ETP (`up_proj` split on its intermediate axis) run on tiny models; on one node EP+ETP's expert share equals `ep8`'s.
 
 FSDP2 alone, at its default ZeRO-2 analog, cannot hold the model: about 241 GB gathered plus 93 GB of sharded gradients and moments per GPU.
@@ -180,11 +202,43 @@ The weight sync carries no head and refuses the family, so a server drafts with 
 - A list target also matches Radio's `q_proj` on the composite. Train adapters with `text_only_model: true`, or pass a regex string, which leaves the experts out.
 - `merge_peft_adapters.py` merges attention and Mamba adapters and refuses expert ones, as the hub stores the expert layers under `backbone.*` ([Streaming merge](../optimization/peft.md#streaming-merge)); the recipe folds both with `merge_expert_lora_on_save: true`, a 251 GB write per save.
 
+With `HALO_NEMOTRON_MAMBA_RANK32_LORA=1`, Lightning SFT on one Hopper GPU fuses the LoRA B projection, scaling, and residual addition on Mamba's `in_proj` and `out_proj` for BF16 batches of up to 32,768 tokens with sequence lengths divisible by 128. The path takes a plain rank-32 adapter with alpha 64 and runs in eager mode with autocast off. PEFT calls the frozen base projection, its own dropout, and the A projection. Halo warms both widths at model load and attaches the forward variant after SFT casts the adapters. PEFT handles adapter disable, merge, and checkpoint serialization as for plain LoRA.
+
+With `HALO_NEMOTRON_MAMBA_LORA_INPUT_ADJOINT=1`, the same path fuses the rank-32 input gradient, dropout backward,
+and addition to the frozen projection's input gradient. It uses a frozen bias-free base projection and the native
+mask from training dropout at probability 0.05. The merge keeps the BF16 rounding of each branch. Model load warms
+the adjoint for both projection widths.
+
+With compact scan history and a retained Mamba tail, `HALO_NEMOTRON_QAT_LIVE_SCAN=1` makes room for
+more live layers at 4K × 4, 8K × 2, 16K × 1, 1K × 17 or 2K × 9. Only the earliest Mamba layers
+run under the ordinary reentrant checkpoint. Each retained mixer keeps its forward graph. Its backward
+reconstructs the two packed activation layouts and the packed C basis in one call to the original
+BF16 preparation kernel. All three inputs come from tensor storage that the scan would retain anyway.
+The gate and convolution share a single BF16 input projection. The projection queue stores the last two
+of these on the GPU and transfers the rest over a pair of copy streams. Provision pinned host memory for
+`(retained_mixers - 2) * tokens * 10304 * 2` bytes. Use a single backward per forward, without graph capture.
+
+On the single-Hopper Lightning QAT path, `HALO_NEMOTRON_QAT_RANK_ALPHA=1` moves the multiplier of two
+into both BF16 matrix products for the Mamba LoRA B gradients. This removes the scaled output-gradient
+buffer, including the 10,304-column input projection. It requires rank 32, the two native frozen E4M3
+projections, and both trainable adapter gradients. The routed rank-scaling option must be off. As with any
+change in multiplication order, underflow or overflow at the BF16 limits can change rounding.
+
 ## Balancing
 
 `auto` resolves to `bias_update` on the router's `gate.e_score_correction_bias` ([Callbacks](../training-methods/callbacks.md#balancingbiascallback)). The forward computes no aux loss. The release stores the bias in fp32 at 4–42, where a bf16 cast would erase its spread, so it stays fp32 through the load and every save. It routes with balancing off as well.
 
 ## Checkpoints and serving
+
+The single-Hopper Lightning decoder checkpoint can reuse its six causal FA3
+outputs and FP32 log-sum-exp tensors with `HALO_NEMOTRON_ATTENTION_REPLAY=1`.
+It requires BF16, zero attention dropout, full rows, preserved RNG, reentrant
+checkpointing and `HALO_NEMOTRON_DECODER_REPLAY_VJP=1`. At 16K batch one the
+pairs stay resident. At 16K batch two or 32K batch one, the asynchronous
+checkpoint owner parks the first four outputs in pinned memory and recycles the
+last two only after their backward calls. All projections into attention and the
+native FA3 backward still execute. Verify exact training state and memory on H100
+before enabling this experimental schedule.
 
 The release is plain bf16 with no conversion step. Load it natively, `trust_remote_code: false`. Training the composite through the hub's modeling file is refused at the load (`remote_composite_refusal`): its forward hands the text tower no `seq_idx`, reads no `image_grid_hw`, and trains Radio's layer scale, which no engine reads. That file also replaces the conversion mapping for the whole process, so a native load after a remote one is refused: load the family one way per process, a teacher beside a policy included.
 
@@ -217,3 +271,42 @@ The transport preflight's default parameter does not exist on this family: pass 
 - **CP:** the scan is a recurrence along the sequence axis.
 - **TP:** `NemotronHAttention` is not in `TP_SHARDABLE_ATTENTION_CLASSES`. Attention is 0.24% of the parameters, and two KV heads would cap it at 2.
 - **HSDP:** refused with EP, and pure DP at the default ZeRO-2 analog cannot hold the model ([EP layer](#ep-layer)).
+
+### Joining routed E4M3 conversions
+
+With local Lightning QAT and native fused AdamW, `HALO_NEMOTRON_QAT_GUARDED_CLIP=1`
+keeps Halo's reduction and clipping coefficient. One GPU kernel checks the
+coefficient before touching the gradients. It updates disjoint contiguous
+BF16 gradients only when scaling is required or the norm is NaN. The host
+never reads back the norm to make this decision. Optimizers with deferred
+scaling retain their own existing path.
+
+On Hopper EP1 the Lightning QAT projection can keep the shared-memory ring
+running across adjacent 256-column panels. Set `HALO_NEMOTRON_QAT_PANELS`
+to four digits in the range 1–4 for W1 forward, W2 forward, W2 input
+backward and W1 input backward, respectively. The default 0 assigns one panel
+per CTA. With inline-transposed gradients the last two digits must be 11.
+Grouping shares the LoRA latent and prefetches the next panel during the
+current epilogue. It preserves the K order, masks and BF16 merge. Larger
+groups use extra shared memory and reduce the number of parallel CTAs.
+
+The packed gradient epilogue reads a mask word per row fragment. It decodes
+adjacent keep bits as a pair of BF16 multipliers. This leaves Philox order
+and dropout scaling unchanged. With E4M3 dense storage and graph adapters
+the 2K batch-one schedule retains all 46 expert input-gradient banks. At
+4K batch one it retains 32 banks and transposes the other 14 inside TMA.
+
+For a fixed Lightning EP1 QAT decoder, `HALO_NEMOTRON_QAT_STATIC_STEP=1` reuses the
+parameter and router references and skips redundant calls to the standard block
+training-mode setter when all descendants are already training. Use one Hopper,
+one microbatch per update, no evaluation and a stable module tree. The callback
+reads live load counters and performs the usual balancing update. The trainer
+restores native methods on exit, including on failure.
+
+For the single-Hopper QAT path with the full expert tape, set `HALO_NEMOTRON_QAT_JOINED_ROWS`
+to 1 for forward, 2 for backward, or 3 for both. The default is 0. The forward pass packs the
+positive W1 values and produces W2 codes from the same row. The LoRA input kernel still uses
+the BF16 squared activation before applying the original Philox mask. The backward pass produces
+the W1 codes during the ReLU-squared router reduction. The LoRA gradients still read BF16.
+Both directions reuse the existing frozen-operand scale calculation. A checkpoint owns each
+exchange, and changing, reordering or reusing its row storage raises an error.

@@ -13,9 +13,15 @@ from trl import SFTTrainer
 from trl.trainer.utils import entropy_from_logits
 
 from halo.distributed.context_parallel.sequence_chunks import cp_local_targets, cp_shift_against_full_labels
+from halo.distributed.expert_parallel.families.nemotron_h import (
+    configure_nemotron_pinned_down,
+    configure_nemotron_wide_routed_up,
+)
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
 from halo.models.attention.tree_plan import TREE_ATTENTION_KEY
+from halo.models.families.nemotron_mamba_lora import install_nemotron_mamba_lora
+from halo.models.gradient_checkpointing import configure_nemotron_async_checkpoint_inputs
 from halo.models.introspection.unwrapping import base_transformers_model
 from halo.models.moe.balancing import expert_load_token_weights
 from halo.models.moe.config_fields import require_router_aux_loss_coef
@@ -24,6 +30,7 @@ from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.ctor_slots import get_ctor_arg, get_ctor_config, resolve_ctor_positions
 from halo.trainers.construction.trainer_rules import reject_cp_packed_collator, reject_multi_document_collator
 from halo.trainers.distributed_trainer import DistributedTrainerMixin
+from halo.trainers.loop.nemotron_static import static_lightning_step
 from halo.trainers.metrics.world_metrics import WorldMetrics
 
 logger = logging.getLogger(__name__)
@@ -146,8 +153,24 @@ class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
             # The CP loss is its own mean: HF's num_items_in_batch scaling would inflate it cp_size x.
             self.model_accepts_loss_kwargs = False
         self._configure_distributed_modes()
+        install_nemotron_mamba_lora(
+            self.model,
+            lowp=self.parallelism_config.lowp,
+            rows=self.args.max_length * self.args.per_device_train_batch_size if self.args.max_length else None,
+        )
+        configure_nemotron_async_checkpoint_inputs(self.model, self.args)
+        configure_nemotron_pinned_down(
+            self.model,
+            sequence_tokens=self.args.max_length,
+            batch_size=self.args.per_device_train_batch_size,
+        )
+        configure_nemotron_wide_routed_up(self.model, self.args.max_length, self.args.per_device_train_batch_size)
 
         self._loss_metrics = {"train": WorldMetrics(), "eval": WorldMetrics()}
+
+    def train(self, *args, **kwargs):
+        with static_lightning_step(self.model, self.args):
+            return super().train(*args, **kwargs)
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         """Under CP, the wrapper's loss on this rank's chunk. Metrics are recorded for the once-per-log flush, where
