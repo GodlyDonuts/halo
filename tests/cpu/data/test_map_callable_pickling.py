@@ -6,13 +6,10 @@ bare callable, so ranks at different worker counts name one file."""
 import functools
 import json
 import os
-from pathlib import Path
 
-import pyarrow as pa
 import pytest
 from accelerate import PartialState
 from datasets import Dataset, DatasetDict
-from multiprocess import get_start_method
 
 import halo.data.pipeline.coordinated_map as coordination
 from halo.data.pipeline.coordinated_map import coordinated_filter, coordinated_map
@@ -93,60 +90,6 @@ def test_a_map_pickles_its_state_once_whatever_the_worker_count(num_proc):
     )
     assert mapped["y"] == [3 * x + x for x in _ROWS["x"]]
     assert _CountedState.pickles == 1
-
-
-@pytest.mark.parametrize(("reported_context", "pickles"), [("fork", 0), ("spawn", 1)], ids=["inherited", "serialized"])
-def test_fork_safe_map_preserves_rows_and_the_cache_key(monkeypatch, reported_context, pickles):
-    if reported_context == "fork" and get_start_method() != "fork":
-        pytest.skip("This process does not fork dataset workers.")
-    monkeypatch.setattr(coordination, "get_start_method", lambda: reported_context)
-    kwargs = {"batched": True, "with_indices": True, "fn_kwargs": {"state": _CountedState(3)}}
-    actual = coordinated_map(_ROWS, _scaled, desc="fork-safe", num_proc=_WORKERS, reuse_forked_callable=True, **kwargs)
-    assert list(actual["y"]) == [4 * x for x in _ROWS["x"]]
-    assert getattr(actual, CACHE_KEY_ATTR) == map_cache_file_name("map", _scaled, _ROWS, "fork-safe", kwargs)
-    assert _CountedState.pickles == pickles
-    assert not coordination._forked_map_callables
-
-
-def test_fork_safe_map_reuses_its_datasets_fingerprint():
-    if get_start_method() != "fork":
-        pytest.skip("This process does not fork dataset workers.")
-    add = _closure_adding(7)
-    result = [
-        coordinated_map(_ROWS, add, desc="stable", num_proc=_WORKERS, reuse_forked_callable=True) for _ in range(2)
-    ]
-    assert result[0]._fingerprint == result[1]._fingerprint
-
-
-def _encode_fixture_arrow(rows):
-    tokens = [[ord(char) for char in row] for row in rows["text"].to_pylist() if row]
-    return pa.table({"input_ids": pa.array(tokens, type=pa.list_(pa.int32()))})
-
-
-def test_direct_arrow_shards_join_in_input_order_and_share_the_cache_key(tmp_path):
-    if get_start_method() != "fork":
-        pytest.skip("This process does not fork dataset workers.")
-    rows = Dataset.from_dict(
-        {"text": [None, "", "", "", "α", "a", "b", "c", "d", "", "𐌀"]},
-        split="train",
-    ).select([1, 0, 2, 3, 10, 4, 8, 5, 9, 6, 7]).with_format("arrow")
-    opts = {"schema": pa.schema({"input_ids": pa.list_(pa.int32())}), "desc": "test Arrow shards",
-            "batch_size": 2, "cache_key_extras": {"fixture": "empty shard"}}
-    with coordination.scratch_dataset_maps(str(tmp_path / "serial")):
-        control = coordination.coordinated_arrow_text_map(rows, _encode_fixture_arrow, num_proc=1, **opts)
-        expected_rows = control.to_dict()
-        expected_features = control.features
-        expected_key = getattr(control, CACHE_KEY_ATTR)
-
-    scratch = tmp_path / "forked"
-    with coordination.scratch_dataset_maps(str(scratch)):
-        candidate = coordination.coordinated_arrow_text_map(rows, _encode_fixture_arrow, num_proc=3, **opts)
-        assert candidate.to_dict() == expected_rows
-        assert candidate.features == expected_features and candidate.split == rows.split
-        assert getattr(candidate, CACHE_KEY_ATTR) == expected_key
-        assert len(list(scratch.glob("direct-arrow-*/*.arrow"))) == 3
-        assert all(Path(entry["filename"]).parent.name.startswith("direct-arrow-") for entry in candidate.cache_files)
-    assert not scratch.exists()
 
 
 def test_every_split_of_a_dataset_dict_shares_the_one_pickle():

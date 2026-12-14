@@ -1,0 +1,7 @@
+# EP8 Lightning SFT evidence
+
+Measured stock versus turbo, one pair at 8192x1. Raw files extracted from the archived node receipts, rather than regenerated. [Summary](turbo-8192x1-a.json), [single-pair checks](checks.json), [stock measure](raw/results/base-8192x1-c/measure.json), [optimized measure](raw/results/turbo-8192x1-a/measure.json), [stock recording](raw/results/base-8192x1-c/recording.json), [optimized recording](raw/results/turbo-8192x1-a/recording.json).
+
+Original trial source identifier and unmodified kit are in [trees](trees). The measured patch order is save, early, jet, compact, root, ipc. The pinned public image is in [image](image); flags and flags.turbo reproduce the launch. These patches are already applied in the released source; do not apply them twice. The archived source digest is [turbo.source](raw/logs/turbo.source). The original measurement captured 102.3 s stock, 68.6 s candidate, 25 complete updates and 2.9837× steady throughput. The exact recorded digest refers to the original composed node checkout; the released tree was verified against the trial with only the expected eleven patched runtime files differing, not rerun on physical hardware.
+
+Six applicable single-pair checks pass. Three-repeat mean-loss and noise gates are unscored. This is one measured official-row point; no grid result is claimed. The earlier independent EP1 sweep is summarized separately.

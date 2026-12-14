@@ -13,6 +13,7 @@ from torch.distributed.tensor import DTensor
 
 from halo.distributed.mesh import MeshDim, dp_group, mesh_dim_names, tp_group
 from halo.hardware import current_device
+from halo.kernels.nemotron_clip import GUARDED_CLIP, guard_clip
 from halo.trainers.parallelism.ep_layers import require_ep_config
 
 
@@ -140,6 +141,8 @@ class GradientClippingMixin:
             deferred = self._grad_scale_deferring_optimizer(params) if defer_to_optimizer else None
             if deferred is not None:
                 deferred.defer_grad_scale(clip_coefficient(float(max_norm), global_norm))
+            elif GUARDED_CLIP and defer_to_optimizer:
+                guard_clip(local_grad_shards(params), clip_coefficient(float(max_norm), global_norm), global_norm)
             else:
                 scale_shards_to_max_norm_(local_grad_shards(params), float(max_norm), global_norm)
             return global_norm

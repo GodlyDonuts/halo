@@ -8,11 +8,144 @@ On CUDA the sort is a counting sort in three Triton launches: a per-block histog
 
 The sort runs no chain of small aten ops between the dispatch and the first grouped GEMM ([DeepEP](../infrastructure/deepep.md#how-the-toolkit-drives-it)), and it compiles no kernel per size, where the torch construction's argsort picks its kernels by the slot count. Off CUDA the sort is the torch construction: a stable argsort and a `scatter_add_` histogram. The two give the same integers in the same order, gate-weight gradient included (`tests/cpu/kernels/test_moe_route_sort.py`).
 
+## Lightning grouped LoRA on Hopper
+
+Set `HALO_NEMOTRON_TMA_GROUPED_LORA=1` before model load for single-rank Lightning training with
+native rank-32 expert LoRA on both projections, BF16 frozen banks, dropout 0.05, and scaling 2.
+Each kernel loads the frozen weight tiles through Hopper's Tensor Memory Accelerator (TMA) and
+adds the LoRA output in the same forward launch. Both matrix products and the scaled LoRA output
+round to BF16 before the final add. LoRA A uses the native grouped GEMM and native dropout.
+The backward uses native grouped GEMMs and the routed-up input adjoint. The router applies its
+weights after the expert outputs. At 49,152 routed rows, the two projections use 128×128 output
+tiles and supply the frozen weight tile as the left WGMMA operand. Halo warms both widths and
+tile layouts at model load.
+
+Set `HALO_NEMOTRON_RETAIN_ROUTED_UP=1` with the TMA flag to keep the routed-up output and
+rank-32 intermediate from the original checkpoint pass. Lightning's single-rank EP1/ETP1
+path uses them during reentrant replay when the checkpoint preserves RNG. Replay checks the
+expert offsets and token order, consumes the saved tensors, and runs native dropout to
+regenerate the mask and input for backward. The saved output adds GPU memory proportional
+to the routed rows in each checkpointed expert layer.
+
+### Compact routed-up retention
+
+Also set `HALO_NEMOTRON_COMPACT_ROUTED_UP=1` before model load to use the measured
+storage policy for Lightning with one 8,192-token sequence per microbatch. Eight late
+MoE layers keep the dense projection. The other fifteen store a bitmask and the BF16
+preactivations the fused ReLU² uses. A frame that would take more bytes when packed
+keeps the dense projection. Every frame keeps the rank-32 LoRA A result and releases it
+on replay. Halo warms both packing and restore at model load. Other shapes skip
+retention when compact mode is selected.
+
+### Pinned routed-down dropout
+
+Set `HALO_NEMOTRON_PINNED_ROUTED_DOWN_PHILOX=1` with pinned routed-down replay and its fused activation
+adjoint on one H100 PCIe at 8,192 tokens. The arena warms both activation and dropout contracts at load
+using the native Philox reservation. The forward uses the clean ReLU-squared result for the frozen
+projection. Checkpoint replay regenerates the dropped input and mask from the original RNG state.
+
+### Routed-up gather dropout
+
+Set `HALO_NEMOTRON_FUSED_ROUTED_GATHER_DROPOUT=1` before model load with grouped TMA and compact
+routed-up retention for one 8,192-token BF16 Lightning sequence. One kernel gathers expert inputs
+and writes the native dropout output and mask. It writes the clean gathered input for the frozen
+projection on the original forward. A retained replay writes only the dropped input and mask.
+
+The path uses one H100 PCIe with 114 SMs, 2,048 threads per SM, PyTorch `2.11.0+cu130`, and Triton
+`3.6.0`. Model load compiles the small C++ reservation against the image's Torch headers and
+warms both kernel variants. The reservation advances the CUDA generator under Torch's mutex by
+the native dropout offset. Reentrant replay restores that generator state before generating
+the same mask. The grouped adjoints, including the optional routed-up LoRA B kernel, read the
+same BF16 operands as native dropout.
+
+### Packed checkpoint dropout
+
+With the wide W1 arena and pinned W2, set `HALO_NEMOTRON_PACKED_ROUTED_DROPOUT=1` before
+model load on a single H100 PCIe running the pinned Hopper image. The cold pass consumes
+the native Philox words and writes no mask. The reentrant replay regenerates the mask
+as eight bits per byte. A W1 cache miss also regenerates the clean operand for its
+grouped product. The cold W2 input is already activated. Replay squares the positive
+W1 inputs, rounds to BF16, then applies dropout in the same kernel. The W2 gradient
+kernel unpacks the mask and merges both input gradients with the ReLU² derivative.
+
+Set `HALO_NEMOTRON_PACKED_W2_ADJOINT=1` to compute the rank-32 W2 input gradient
+inside the packed dropout and ReLU² adjoint. The native frozen gradient is private
+to this backward call. Each tile reads its values and overwrites them with the
+combined gradient, preserving BF16 rounding after the adapter product, dropout,
+gradient addition and derivative. The two adapter weight gradients stay native
+when the separate B adjoint switch is off.
+
+This path supports the seven wide microbatches shared by both arenas. It requires
+eager execution and is incompatible with the 8K batch-one dropout switches.
+
+### Grouped input gradients
+
+With Lightning's single-rank Hopper TMA path, set `HALO_NEMOTRON_TMA_UP_DX=1`
+or `HALO_NEMOTRON_TMA_DOWN_DX=1` independently before loading the model.
+Each tile reads the frozen expert weights in their original order and forms
+the frozen and rank-32 gradients. Both products round to BF16 before
+the adapter dropout and the merge. W1 reduces the six routes in their
+original order. W2 includes the ReLU² derivative when the pinned replay
+provides the preactivation. Both support byte and packed masks.
+Leave `HALO_NEMOTRON_PACKED_W2_ADJOINT` off for the TMA W2 path.
+The frozen BF16 bank, rank 32, scale 2 and dropout 0.05 are required.
+Model load warms both row tile sizes for the selected layout.
+
+### Routed-up LoRA B adjoint
+
+Set `HALO_NEMOTRON_FUSED_ROUTED_UP_B_ADJOINT=1` with the TMA flag for one 8,192-token
+Lightning sequence on one Hopper GPU. One persistent kernel computes the rank-32
+LoRA B gradient and the gradient of the saved LoRA A output. It reads the native
+expert offsets and rounds the scaled cotangent to BF16 before either product.
+Halo warms the kernel at model load. The backward supports dense and compact
+checkpoint replay with native dropout.
+
+Set `HALO_NEMOTRON_FUSED_WIDE_ROUTED_B_ADJOINT=1` with grouped TMA to apply the scaled
+cotangent on load for both W1 and W2 at 98,304, 104,448, 110,592, or 196,608 routed rows.
+Halo warms both projection widths before training. The scheduler gives long expert tiles
+their own tasks and keeps each matrix product's original reduction order. Both products
+receive the BF16 rounded scale.
+
+### Pinned routed-down replay
+
+Set `HALO_NEMOTRON_PINNED_ROUTED_DOWN=1` with the TMA flag for one sequence of 4,096,
+8,192, or 16,384 tokens on one Hopper GPU. Lightning's 23 routed blocks must use reentrant
+checkpointing with RNG preservation and the frozen BF16 rank-32 LoRA layout above.
+
+At 8,192 tokens, the Halo SFT trainer reserves 5.66 GiB of pinned host memory for
+routed-down outputs and 504 MiB of GPU memory for two shared copy slots.
+Both allocations scale with the configured sequence length. Replay can reuse a
+cold slot after the host copy and weighted unpermute finish reading it. Replay loads the
+original BF16 output and regenerates native dropout before the grouped backward.
+The weighted unpermute's backward reads each restored output before its slot can be
+refilled. Each microbatch drains the copy slots after its final routed backward.
+
+For 8,192 tokens, set `HALO_NEMOTRON_PINNED_ROUTED_DOWN_ACTIVATION_ADJOINT=1` to fuse the
+input gradient through native dropout's mask, the BF16 base and LoRA gradient sum, and ReLU². The arena
+takes the routed-up preactivation and evaluates BF16 ReLU² before the same native dropout
+call. The fused backward preserves the BF16 rounding at each stage.
+
+### Fused routed-down gradient
+
+Set `HALO_NEMOTRON_FUSED_ROUTED_OUTPUT_GRAD=1` with the TMA flag for 8,192 tokens on one Hopper GPU. The weighted unpermute backward emits the ordinary BF16 gradient for the frozen projection and its BF16-scaled copy for rank-32 LoRA in one pass. The router-weight gradient keeps the existing FP32 reduction. Halo warms the kernel at model load. It works with resident or pinned routed-down outputs.
+
+### Frozen router replay
+
+Set `HALO_NEMOTRON_RETAIN_ROUTER_LOGITS=1` before model load for reentrant Lightning
+checkpointing with RNG preservation, one 8,192-token sequence per microbatch, and frozen
+BF16 gates on one Hopper GPU. Each checkpoint holds its original FP32 router logits
+until replay. Routing still calculates bias, expert selection, and weights on both
+passes, and backward uses the native FP32 input-gradient GEMM. The 23 router logits
+hold 92 MiB in total. When pinned routed-down replay is also enabled, Halo logs the
+number of router slots consumed when the first routed backward completes.
+
 ## Performance
 
 Every figure on this page is from Halo 1.1.0 or earlier, except the 1.2.0 rows that open this section and Nemotron-H's backward below.
 
 **Routing sort (1.2.0).** The counting sort against the torch construction, which runs about 31 small aten ops per MoE layer pass. On 8× B300 at the [1.2.0 comparison's shapes](throughput-benchmarks.md#120-against-110), three rounds, peaks equal, step-1 loss bitwise: gpt-oss-20b `ep8 × cp2` **+10.6%**, Qwen3.5-35B-A3B `ep8` +9.0%, gpt-oss-20b `ep2` +6.8%, `ep8 × tp2` +5.7%, `ep8` +2.2%.
+
+**Wide Lightning routes on Hopper.** Set `HALO_NEMOTRON_WIDE_GROUPED_LORA=1` to use the warmed 128×128 weight-first tile for the two rank-32 routed projections between 98,304 and 196,608 routed rows. The packed tokens and expert assignments follow the regular grouped path.
 
 **Row counts off a multiple of 8 (1.2.0).** A plain bf16 GEMM runs [4 to 9 times slower](../reference/gpu-training-theory.md#multiples-of-8) when `K` or `N` is off a multiple of 8 and is not slowed by its row count; expert row counts off one cost grouped GEMM at most 1.23×, on GLM-5.3-Flash's 4096-wide `gate_up` product.
 
@@ -195,3 +328,43 @@ torchrun --nproc_per_node=2 \
 - [Expert Parallelism](../parallelism/expert-parallelism.md): EP architecture and configuration
 - [Expert Tensor Parallelism](../parallelism/expert-tensor-parallelism.md): ETP sharding
 - [torch.compile](torch-compile.md): compile on EP MoE, measured against the fused kernels
+
+## Wide routed-up cache on Hopper
+
+Set `HALO_NEMOTRON_WIDE_UP_ARENA_MIB` and `HALO_NEMOTRON_RETAIN_ROUTED_UP=1` for
+Lightning EP1 at 1K × 17, 2K × 9, 4K × 4, 8K × 2, 16K × 1, 16K × 2 or 32K × 1. All 23 routed
+MoEs share one bounded payload. In the cold forward, each tile packs positive BF16 values
+and NaNs before reusing its private W1 storage for the ReLU² output. A second kernel
+commits the layer or releases its tentative space. On overflow the checkpoint recomputes
+W1 with the original dropout RNG. Packed replay retains the LoRA A result even on
+overflow. Set `HALO_NEMOTRON_PINNED_ROUTED_DOWN=1` to stage W2 in pinned memory with
+two shared CUDA buffers. For the two 32,768-token layouts with packed dropout,
+`HALO_NEMOTRON_SINGLE_W2_SLOT=1` uses one shared buffer. W2 waits for the previous
+host copy before reuse. The last cold W2 stays in place for the first replay.
+After each router adjoint the copy stream restores the next layer into the released
+buffer. This reserves 22 pinned W2 outputs (21.65625 GiB) and one 1,008 MiB CUDA buffer.
+
+### Packed Lightning LoRA A gradients
+
+Single-Hopper rank-32 checkpoint replay with packed dropout can set
+`HALO_NEMOTRON_DIRECT_UP_A=1` and `HALO_NEMOTRON_DIRECT_DOWN_A=1` independently.
+Both require the packed replay and pinned W2 path. Replay preserves the generator reservation
+and stores the packed mask. W1 gathers from the token input, including on projection overflow.
+W2 rounds ReLU squared to BF16 before applying dropout to the saved preactivation.
+The LoRA A gradient kernel reconstructs 64-row panels and reduces each expert independently.
+The cold pass still computes and retains the rank-32 intermediate. These experiments accept
+98,304, 104,448, 110,592 or 196,608 routed rows. Check grouped reduction parity on H100 before use.
+
+### Lightning warp specialization
+
+On one Hopper with the grouped BF16 Lightning rank-32 path, enable
+`HALO_NEMOTRON_WARP_GROUPED=1` to stage both projection operands and their
+rank-32 updates using a separate TMA producer. Each consumer releases a previous
+panel after all its matrix instructions retire. The 64-row tile uses three
+slots and one consumer warpgroup. The 128-row tile uses four slots and two
+consumer warpgroups. Both use the same K traversal and BF16 rounding points.
+
+The grouped forward and enabled dense TMA input gradients use this schedule.
+When `HALO_NEMOTRON_IMPLICIT_W2=1`, W2 backward retains its token gather.
+The ordinary model warm-up launches both tile heights with expert zero active.
+Check BF16 results and complete optimizer updates on H100 before promotion.

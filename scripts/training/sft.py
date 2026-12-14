@@ -3,6 +3,7 @@
 
 import logging
 
+from datasets import Dataset
 from trl import SFTConfig
 
 from halo.callbacks.generate_examples import GenerateExamplesCallback
@@ -20,6 +21,7 @@ from halo.data.collators.collator_rules import (
     resolve_multi_document_mode,
 )
 from halo.data.collators.factory import select_data_collator
+from halo.data.collators.padded import DataCollatorForLanguageModelingWithVarlen
 from halo.data.collators.tree_packing import DataCollatorWithTreePacking
 from halo.data.collators.vlm import PreprocessedVLMDataCollator
 from halo.data.pipeline.coordinated_map import coordinated_map_and_filter, coordinated_pack, resolve_map_num_proc
@@ -250,6 +252,19 @@ def _prepare_text_data(
         masks_completions=args.train_on_completions_only and metadata is None,
     )
     return train_dataset, eval_dataset, generate_dataset, collator
+
+
+def _format_preprocessed_training_rows(dataset, collator):
+    """Let Arrow deliver numeric token columns directly to the tensor collator."""
+    if (
+        type(collator) is DataCollatorForLanguageModelingWithVarlen
+        and isinstance(dataset, Dataset)
+        and dataset.format["type"] is None
+        and set(dataset.column_names) <= {"input_ids", "attention_mask", "labels"}
+    ):
+        logger.info("Formatting preprocessed SFT rows as Arrow-backed NumPy arrays.")
+        return dataset.with_format("numpy")
+    return dataset
 
 
 def _prepare_vlm_data(
@@ -534,6 +549,8 @@ def main():
         callbacks=callbacks,
         **distributed_trainer_kwargs(args, parallelism_config, dataset_presharded=dataset_presharded),
     )
+    if metadata is not None:
+        trainer.train_dataset = _format_preprocessed_training_rows(trainer.train_dataset, trainer.data_collator)
     run_trainer(trainer, context, method_name="SFT", extra_start_log=[f"modality: {'vlm' if is_vlm else 'text'}"])
 
 

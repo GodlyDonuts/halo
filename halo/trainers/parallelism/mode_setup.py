@@ -11,8 +11,9 @@ import torch.nn as nn
 from transformers.utils.output_capturing import _CAN_RECORD_REGISTRY
 
 from halo.distributed.context_parallel.ulysses_model import UlyssesModel, find_ulysses_model
-from halo.distributed.fsdp import IdentityParamSet, apply_fsdp2_for_dp, apply_fsdp2_for_tp
+from halo.distributed.fsdp import IdentityParamSet, apply_adapter_root_fsdp2, apply_fsdp2_for_dp, apply_fsdp2_for_tp
 from halo.distributed.mesh import tp_local_rank
+from halo.env import env_flag
 from halo.log import KEY_PREVIEW_COUNT
 from halo.model_loading.dtype import has_packed_quantized_params, resolve_training_dtype
 from halo.models.introspection.unwrapping import find_peft_model
@@ -206,6 +207,25 @@ class ModeSetupMixin:
         config = self.parallelism_config
         # Rank-block width, not the global world (identical without PP).
         if config.stage_world_size <= 1:
+            return
+        if env_flag("HALO_NEMOTRON_EP8_ADAPTER_ROOT"):
+            excluded = self._fsdp_excluded_params()
+            ignored = IdentityParamSet(excluded)
+            managed = [(n, p) for n, p in self.model.named_parameters() if p not in ignored and p.requires_grad]
+            valid = (
+                env_flag("HALO_NEMOTRON_EP8_DENSE")
+                and config.stage_world_size == config.ep_group_size == config.ep_size == 8
+                and config.dp_replicate_size == config.tp_size == config.cp_size == config.pp_size == 1
+                and not config.fsdp_reshard_after_forward
+                and config.fsdp_reduces_in_fp32
+                and resolve_training_dtype(self.args) == torch.bfloat16
+                and find_peft_model(self.model) is self.model
+                and len(managed) == 140
+                and all(p.ndim == 2 and (".lora_A." in n or ".lora_B." in n) for n, p in managed)
+            )
+            reject_across_ranks(None if valid else "Expected Lightning EP8 BF16 adapter topology.", "FSDP2 root")
+            apply_adapter_root_fsdp2(self.model, config.stage_world_size, excluded)
+            self._fsdp_wrapped = True
             return
         self._apply_ep_aware_dp_fsdp2(
             self.model,

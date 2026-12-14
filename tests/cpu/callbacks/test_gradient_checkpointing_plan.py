@@ -394,6 +394,7 @@ _CLEAN = PlanContext(
         {"gradient_checkpointing": False},
         {"num_layers": 0},
         {"every_n_layers_configured": True},
+        {"retained_decoder_layers_configured": True},
         {"offload": True},
         {"pp_size": 2},
         {"torch_compile": True},

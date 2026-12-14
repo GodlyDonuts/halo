@@ -1,0 +1,47 @@
+--- a/halo/trainers/sft.py
++++ b/halo/trainers/sft.py
+@@ -24,7 +24,7 @@
+ from halo.kernels.mamba_scan_norm import EP8_DENSE
+ from halo.model_loading.tokenizer_setup import resolve_tokenizer
+ from halo.models.attention.tree_plan import TREE_ATTENTION_KEY
+-from halo.models.families.nemotron_dense_scope import require_experts, require_layout
++from halo.models.families.nemotron_dense_scope import lightning_retained_layers, require_experts, require_layout
+ from halo.models.families.nemotron_mamba_lora import install_nemotron_mamba_lora
+ from halo.models.gradient_checkpointing import configure_nemotron_async_checkpoint_inputs
+ from halo.models.introspection.unwrapping import base_transformers_model
+@@ -161,6 +161,14 @@
+         if EP8_DENSE:
+             try:
+                 require_layout(self.parallelism_config, self.args, get_global_world_size())
++                types = tuple(self.model.config.layers_block_type)
++                layers = lightning_retained_layers(types, self.args.max_length * self.args.per_device_train_batch_size)
++                if layers:
++                    self.args.gradient_checkpointing_kwargs = {
++                        **(self.args.gradient_checkpointing_kwargs or {}),
++                        "retain_decoder_layers": layers,
++                    }
++                logger.info(f"Lightning EP8 retained decoder layers on this rank: {layers}")
+             except Exception as error:
+                 reason = refusal_text(error)
+             else:
+--- a/halo/models/families/nemotron_dense_scope.py
++++ b/halo/models/families/nemotron_dense_scope.py
+@@ -74,3 +74,18 @@
+         for layer in layers
+     ):
+         raise RuntimeError("Lightning EP8 requires 23 native routed layers, each with sixteen frozen local experts.")
++
++
++def lightning_retained_layers(types, rows):
++    """Keep the same parameter and collective owners. Only skip decoder recomputation."""
++    if (len(types), types.count("moe"), types.count("linear_attention"), types.count("full_attention")) != (52, 23, 23, 6):
++        raise ValueError("Unexpected Lightning decoder layout.")
++    if not 0 < rows <= 49152:
++        raise ValueError("Expected full rows in the EP8 activation budget.")
++    if rows <= 8192:
++        return list(range(len(types)))
++    # Keep the shared, relatively small attention states as the per-rank batch grows.
++    dense = [i for i, kind in enumerate(types) if kind == "full_attention"]
++    if rows <= 16384:
++        dense.extend(i for i, kind in enumerate(types) if kind == "linear_attention")
++    return sorted(dense) if rows <= 32768 else []

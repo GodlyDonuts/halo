@@ -241,6 +241,7 @@ def build_plan_context(
         num_layers=len(plan_layers(model)),
         gradient_checkpointing=bool(training_config.gradient_checkpointing),
         every_n_layers_configured="every_n_layers" in gc_kwargs,
+        retained_decoder_layers_configured=bool(gc_kwargs.get("retain_decoder_layers")),
         offload=bool(gc_kwargs.get("offload", False)),
         pp_size=parallelism_config.pp_size,
         torch_compile=bool(training_config.torch_compile),

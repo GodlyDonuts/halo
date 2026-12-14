@@ -1,0 +1,34 @@
+{
+  "control": "results/base-8192x1-c",
+  "candidate": "results/turbo-8192x1-a",
+  "stock_tps": 6487.843821909216,
+  "candidate_tps": 19357.856219336507,
+  "rate_ratio": 2.9837118079146294,
+  "wall_ratio": 1.491253644314869,
+  "allocated_gib": [
+    22.83863639831543,
+    65.42979669570923
+  ],
+  "peak_gib": [
+    35.669921875,
+    74.5234375
+  ],
+  "matched_all_ranks": true,
+  "step1": {
+    "head": [
+      1.2165582180023193
+    ],
+    "band": [
+      1.2048210382461548,
+      1.2291608572006225
+    ],
+    "outside": [],
+    "pass": true
+  },
+  "band": {
+    "pass": true,
+    "outside": []
+  },
+  "diagnostic_mean_drift": 2.2323600048945735e-05,
+  "within_mean_floor": true
+}

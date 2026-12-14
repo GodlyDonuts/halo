@@ -125,6 +125,50 @@ def _place_kernel(
     tl.store(inv_map_ptr + tl.reshape(slot, ROWS, K_PAD), row_dest, mask=tl.reshape(exists, ROWS, K_PAD))
 
 
+def place_expert_rows(weights, experts, num_local_experts, counts):
+    """Count and place once, keeping the original slot-to-row map for a later adjoint."""
+    n_rows, top_k = experts.shape
+    device = experts.device
+    k_pad = triton.next_power_of_2(top_k)
+    rows = _BLOCK_SLOTS // k_pad
+    e_pad = triton.next_power_of_2(num_local_experts)
+    n_blocks = triton.cdiv(n_rows, rows)
+    n_valid = n_rows * top_k if counts is None else sum(counts)
+    experts, weights = experts.contiguous(), weights.contiguous()
+    hist = torch.empty((n_blocks, e_pad), dtype=torch.int32, device=device)
+    shift = torch.empty_like(hist)
+    offs = torch.empty(num_local_experts, dtype=torch.int32, device=device)
+    ok = torch.empty(1, dtype=torch.int32, device=device)
+    dest = torch.empty(n_rows * top_k, dtype=torch.int32, device=device)
+    sorted_token_idx = torch.empty(n_valid, dtype=torch.long, device=device)
+    sorted_weights = torch.empty(n_valid, dtype=weights.dtype, device=device)
+    sorted_expert_ids = torch.empty(n_valid, dtype=experts.dtype, device=device)
+    inv_map = torch.empty((n_rows, top_k), dtype=torch.long, device=device)
+    block = {"TOP_K": top_k, "K_PAD": k_pad, "ROWS": rows, "E_PAD": e_pad}
+    _histogram_kernel[(n_blocks,)](experts, hist, n_rows, num_local_experts, **block)
+    _scan_kernel[(1,)](
+        hist, offs, shift, ok, n_blocks, num_local_experts, n_valid, E_PAD=e_pad, CHUNK=max(1, _SCAN_TILE // e_pad)
+    )
+    # Before the placement, as a wrong total would write past the outputs the counts sized or leave them short.
+    torch._assert_async(ok, NONLOCAL_EXPERT_ID_MESSAGE if counts is None else RECEIVE_COUNTS_DISAGREE)
+    _place_kernel[(n_blocks,)](
+        experts,
+        weights,
+        shift,
+        dest,
+        sorted_token_idx,
+        sorted_weights,
+        sorted_expert_ids,
+        inv_map,
+        n_rows,
+        num_local_experts,
+        n_valid,
+        LANE_BITS=_LANE_BITS,
+        **block,
+    )
+    return sorted_token_idx, sorted_weights, sorted_expert_ids, offs, inv_map, dest
+
+
 class _CountingSort(torch.autograd.Function):
     """Only the gate weights carry a gradient, each slot's read back at its sorted position."""
 
@@ -132,44 +176,8 @@ class _CountingSort(torch.autograd.Function):
     def forward(
         ctx, weights: torch.Tensor, experts: torch.Tensor, num_local_experts: int, counts: tuple[int, ...] | None
     ):
-        n_rows, top_k = experts.shape
-        device = experts.device
-        k_pad = triton.next_power_of_2(top_k)
-        rows = _BLOCK_SLOTS // k_pad
-        e_pad = triton.next_power_of_2(num_local_experts)
-        n_blocks = triton.cdiv(n_rows, rows)
-        n_valid = n_rows * top_k if counts is None else sum(counts)
-        experts, weights = experts.contiguous(), weights.contiguous()
-        hist = torch.empty((n_blocks, e_pad), dtype=torch.int32, device=device)
-        shift = torch.empty_like(hist)
-        offs = torch.empty(num_local_experts, dtype=torch.int32, device=device)
-        ok = torch.empty(1, dtype=torch.int32, device=device)
-        dest = torch.empty(n_rows * top_k, dtype=torch.int32, device=device)
-        sorted_token_idx = torch.empty(n_valid, dtype=torch.long, device=device)
-        sorted_weights = torch.empty(n_valid, dtype=weights.dtype, device=device)
-        sorted_expert_ids = torch.empty(n_valid, dtype=experts.dtype, device=device)
-        inv_map = torch.empty((n_rows, top_k), dtype=torch.long, device=device)
-        block = {"TOP_K": top_k, "K_PAD": k_pad, "ROWS": rows, "E_PAD": e_pad}
-        _histogram_kernel[(n_blocks,)](experts, hist, n_rows, num_local_experts, **block)
-        _scan_kernel[(1,)](
-            hist, offs, shift, ok, n_blocks, num_local_experts, n_valid, E_PAD=e_pad, CHUNK=max(1, _SCAN_TILE // e_pad)
-        )
-        # Before the placement, as a wrong total would write past the outputs the counts sized or leave them short.
-        torch._assert_async(ok, NONLOCAL_EXPERT_ID_MESSAGE if counts is None else RECEIVE_COUNTS_DISAGREE)
-        _place_kernel[(n_blocks,)](
-            experts,
-            weights,
-            shift,
-            dest,
-            sorted_token_idx,
-            sorted_weights,
-            sorted_expert_ids,
-            inv_map,
-            n_rows,
-            num_local_experts,
-            n_valid,
-            LANE_BITS=_LANE_BITS,
-            **block,
+        sorted_token_idx, sorted_weights, sorted_expert_ids, offs, inv_map, dest = place_expert_rows(
+            weights, experts, num_local_experts, counts
         )
         ctx.save_for_backward(dest)
         ctx.weights_shape = weights.shape

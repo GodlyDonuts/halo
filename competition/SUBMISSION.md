@@ -1,39 +1,49 @@
-# Submission
+# Nemotron Lightning — SFT step time
 
-## Track
-
-- Track `opt-nemotron`
-- Model `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`
-- Category `tokenization`
-- Reference row `nemotron-3.5-lightning-tokenization-cpu16`
-- Team lead @GodlyDonuts
-- Public fork branch `submit/opt-nemotron`
+**Team lead:** @GodlyDonuts · **Track:** opt-nemotron · **Public branch:** `submit/opt-nemotron` · **Category:** `sft-step-time`
 
 ## Result
 
-The official FineWeb-Edu row increased from **2,502,782.0 to 32,287,546.7 tokens/s**, a **12.900×** gain across three cold pairs on 16 pinned CPU cores on an H100 host. Every official check passed. [Official benchmark report](optimization/evidence/tokenization-direct-arrow-official-h100/report.txt) · [Independent H100 repeat](optimization/evidence/tokenization-direct-arrow-second-host-h100/report.txt)
+On the unchanged official `nemotron-3.5-lightning-sft-lora-ep8` reference row, eight NVLink-connected H100 SXMs ran the same 8,192-token-per-rank batch-one rank-32 LoRA workload.
 
-Halo reads Arrow UTF-8 buffers with the pinned Gigatoken encoder and uses token offsets to build the attention masks. In a single-rank scratch bake, up to eight forked workers inherit the encoder and write Arrow shards in source order. The stock fallback encodes documents with Unicode regex differences. Full token, mask, and packed-row checks passed. [Full-sample parity](optimization/evidence/tokenization-direct-arrow-integration-h100/parity-summary.json) · [Independent text and packing check](optimization/evidence/tokenization-direct-arrow-transfer-h100/transfer-summary.json)
+| Measurement | Original Halo | Optimized trainer |
+|---|---:|---:|
+| Steady complete-step throughput per GPU | 6,487.84 tokens/s | 19,357.86 tokens/s |
+| Throughput ratio | 1.00× | **2.9837×** |
+| Warm-cache launch including setup | 102.3 s | 68.6 s |
+| Peak reserved memory | 35.67 GiB | 74.52 GiB |
 
-## Reproduction
+This is one matched pair, not a three-repeat qualified grid. All 25 updates completed; rates cover updates 6–25. All eight rank batch digests, unchanged kit and data hashes, input order, finite loss, step-one loss and loss-band checks matched or passed. Relative mean loss drift was 0.00224%; the official repeat-dependent loss-mean/noise checks are not yet scored. The 4.2882× single-H100 development grid is separate, and no EP1 or tokenizer result is counted toward the EP8 speedup.
+
+## Method
+
+- Rank-local Mamba scan, projection and adjoint kernels and pre-shard LoRA installation.
+- Frozen routed E4M3 expert products with packed Philox dropout, rank-32 adapter adjoints and BF16 trainable adapters.
+- Layer activation retention and active-label vocabulary projections.
+- One FSDP2 root for dense trainable adapters, replicated frozen dense weights, shared expert overlap and native intra-node DeepEP IPC.
+
+The measured runtime is the trial at `692c0798961da25f7b74b6674d3258697e471204` with the ordered `save early jet compact root ipc` patches applied. The source has been reconstructed from that runtime, not from later development experiments. The original benchmark kit, model revision, dataset, LoRA targets and seed are unmodified. The opt-in flags activate the measured candidate in this checkout only.
+
+## Reproduce
 
 ```bash
-python scripts/benchmarks/reference/compare.py measure nemotron-3.5-lightning-tokenization-cpu16
+bash -c 'set -e; export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1; if [ -f competition/optimization/evidence/nemotron-ep8-sxm-dec14/flags.turbo ]; then . competition/optimization/evidence/nemotron-ep8-sxm-dec14/flags; . competition/optimization/evidence/nemotron-ep8-sxm-dec14/flags.turbo; fi; exec python -B scripts/benchmarks/reference/compare.py measure nemotron-3.5-lightning-sft-lora-ep8 --point 8192x1 --timeout 390'
 ```
 
-The candidate completed the clean-cache command within 1.05 minutes and matched stock. [Clean-cache reproduction](optimization/evidence/tokenization-direct-arrow-official-h100/clean-reproduction.json)
+Run on one node with 8 H100 SXM GPUs and the competition image, with public weights and the official data cache prepared. The same command executes the unmodified reference on the base checkout. The recorded warmed launch took 68.6 seconds on the candidate; full fresh startup can take longer.
+
+[Measurement and raw recordings](optimization/evidence/nemotron-ep8-sxm-dec14/README.md) · [Manifest](submission.yaml)
+
+## Other SFT research
+
+A separate single-H100 SXM rank-32 LoRA QAT build measured 4.2882× geometric mean on 11 matched layouts. Each layout has one pair; these numbers are not an EP8 aggregate and the independent EP1 runtime is not the submitted EP8 build. See [EP1 development summary](optimization/evidence/nemotron-ep8-sxm-dec14/ep1-development.md).
 
 ## Materials and scope
 
-The pinned Nemotron tokenizer and FineWeb-Edu sample define the measured workload. The optimized path covers packed raw text on the 16 pinned CPU cores in the reference configuration. [Gigatoken 0.9.0](https://github.com/marcelroed/gigatoken) · [Hugging Face Tokenizers 0.23.1](https://github.com/huggingface/tokenizers/tree/v0.23.1)
+Model: `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`, revision `a9904d24bcc1d289a1950fa9d2b978c47cf903b9`. Training data: official UltraChat reference. Credits: [achen2089](https://github.com/achen2089/halo/blob/5f89f1f30669f99455bc5a5869d525488b098b9c/competition/SUBMISSION.md), [Profilist](https://github.com/Profilist/halo/blob/7de522b22b4287a7b647b32f8402d21e4e1e95fa/halo/models/recompute_plan.py), and Mevlana Yalcin's workload and Mamba research. Frozen E4M3 is approximate, and peak memory increases.
 
+## Platforms used
 
-## Public writeup
+Spheron hosted the eight-H100 measurements, GitHub stores source and evidence, and Hugging Face hosts the public writeup. Codex assisted implementation and benchmark analysis. No partner prize is claimed in this manifest.
 
-https://huggingface.co/spaces/Godlydonuts/halo-nemotron-final
-
-## Acknowledgment
-
-Rules read and accepted by @GodlyDonuts on December 3, 2026. Extended cutoff: December 13, 11:59 PM Pacific / December 14, 2:59 AM Eastern.
-
-The public manifest includes the sanitized, verified trajectory archive and raw paired benchmark launches.
+Public writeup: https://huggingface.co/spaces/Godlydonuts/halo-nemotron-final

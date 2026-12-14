@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="436" viewBox="0 0 820 436">
+<rect width="100%" height="100%" fill="#0c1827" rx="12"/>
+<g font-family="Arial,sans-serif" fill="#e8f3ff">
+<text x="24" y="32" font-size="20" font-weight="bold">Lightning EP8 · 8K SFT throughput per GPU</text>
+<text x="24" y="56" font-size="14" fill="#adbed1">8 × H100 SXM   /   25 updates, last 20 timed   /   one pair per variant</text>
+<text x="24" y="94" font-size="15">Original Halo</text>
+<rect x="202" y="78" width="94.00" height="20" rx="3" fill="#a2afbf"/>
+<text x="304.00" y="94" font-size="14">1.000×</text>
+<text x="24" y="126" font-size="15">Local Mamba</text>
+<rect x="202" y="110" width="156.38" height="20" rx="3" fill="#79aff3"/>
+<text x="366.38" y="126" font-size="14">1.663×</text>
+<text x="24" y="158" font-size="15">Dense retention</text>
+<rect x="202" y="142" width="177.94" height="20" rx="3" fill="#79aff3"/>
+<text x="387.94" y="158" font-size="14">1.892×</text>
+<text x="24" y="190" font-size="15">BF16 fusion</text>
+<rect x="202" y="174" width="218.40" height="20" rx="3" fill="#79aff3"/>
+<text x="428.40" y="190" font-size="14">2.323×</text>
+<text x="24" y="222" font-size="15">E4M3 partial</text>
+<rect x="202" y="206" width="213.83" height="20" rx="3" fill="#79aff3"/>
+<text x="423.83" y="222" font-size="14">2.274×</text>
+<text x="24" y="254" font-size="15">Fused backward</text>
+<rect x="202" y="238" width="224.85" height="20" rx="3" fill="#79aff3"/>
+<text x="434.85" y="254" font-size="14">2.391×</text>
+<text x="24" y="286" font-size="15">CUDA IPC</text>
+<rect x="202" y="270" width="232.46" height="20" rx="3" fill="#79aff3"/>
+<text x="442.46" y="286" font-size="14">2.472×</text>
+<text x="24" y="318" font-size="15">Packed + root</text>
+<rect x="202" y="302" width="265.94" height="20" rx="3" fill="#79aff3"/>
+<text x="475.94" y="318" font-size="14">2.829×</text>
+<text x="24" y="350" font-size="15">Packed + root + IPC</text>
+<rect x="202" y="334" width="280.47" height="20" rx="3" fill="#5ee4b4"/>
+<text x="490.47" y="350" font-size="14">2.983×</text>
+<text x="24" y="382" font-size="15">Direct receive</text>
+<rect x="202" y="366" width="278.54" height="20" rx="3" fill="#79aff3"/>
+<text x="488.54" y="382" font-size="14">2.963×</text>
+<path d="M296 72 V398" stroke="#e3e9fa" opacity=".6" stroke-dasharray="3 4"/>
+<text x="296" y="420" font-size="12" text-anchor="middle">Stock 1×</text>
+<path d="M672 72 V398" stroke="#e3e9fa" opacity=".6" stroke-dasharray="3 4"/>
+<text x="672" y="420" font-size="12" text-anchor="middle">5×</text>
+<path d="M719.0 72 V398" stroke="#e3e9fa" opacity=".6" stroke-dasharray="3 4"/>
+<text x="719.0" y="420" font-size="12" text-anchor="middle">Goal 5.5×</text>
+</g></svg>

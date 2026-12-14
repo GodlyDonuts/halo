@@ -13,7 +13,11 @@ from types import ModuleType
 
 from liger_kernel.transformers.auto_model import MODEL_TYPE_TO_APPLY_LIGER_FN
 
-from halo.model_loading.liger.cross_entropy import patch_loss_utils_cross_entropy
+from halo.env import env_flag
+from halo.model_loading.liger.cross_entropy import (
+    patch_fused_loss_count_specialization,
+    patch_loss_utils_cross_entropy,
+)
 from halo.model_loading.liger.family_specs import LigerFamilySpec
 from halo.model_loading.liger.fused_modules import GLU_FLAGS, apply_fused_modules, apply_fused_modules_to_model
 from halo.model_loading.liger.upstream_outputs import ensure_folded_output_classes
@@ -108,6 +112,13 @@ class LigerApplier:
             )
         if flags.get("cross_entropy") and flags.get("fused_linear_cross_entropy"):
             raise ValueError("cross_entropy and fused_linear_cross_entropy cannot both be True.")
+
+        if (
+            flags.get("fused_linear_cross_entropy")
+            and "nemotron_h" in spec.model_types
+            and env_flag("HALO_NEMOTRON_FROZEN_HEAD_CHUNKS")
+        ):
+            patch_fused_loss_count_specialization()
 
         patched: list[str] = []
         if self.upstream is not None:

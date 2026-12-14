@@ -1,0 +1,242 @@
+--- a/halo/kernels/routed_up_b_adjoint.py
++++ b/halo/kernels/routed_up_b_adjoint.py
+@@ -194,9 +194,9 @@
+
+ def routed_row_tile_ends(offsets, *, sorted_experts=False):
+     """Map the common 64-row tiles to Lightning experts including empty groups."""
+-    rows = _EXPERTS * (2 if sorted_experts else 1)
++    rows = offsets.numel() * (2 if sorted_experts else 1)
+     row_tiles = torch.empty(rows, dtype=offsets.dtype, device=offsets.device)
+-    _row_tile_ends[(1,)](offsets, row_tiles, _EXPERTS, _ROW_TILE, sorted_experts)
++    _row_tile_ends[(1,)](offsets, row_tiles, offsets.numel(), _ROW_TILE, sorted_experts)
+     return row_tiles
+
+
+@@ -228,8 +228,9 @@
+     return result
+
+
+-def _launch(dy, adapter, hidden, offsets, ctas, *, sorted_experts=False, tokens=None, gates=None, dropped=None):
+-    row_tiles = routed_row_tile_ends(offsets, sorted_experts=sorted_experts)
++def _launch(dy, adapter, hidden, offsets, ctas, *, sorted_experts=False, tokens=None, gates=None, dropped=None, row_tiles=None):
++    if row_tiles is None:
++        row_tiles = routed_row_tile_ends(offsets, sorted_experts=sorted_experts)
+     grad_hidden = torch.empty_like(hidden)
+     grad_adapter = torch.empty_like(adapter)
+     _persistent_b_vjp[(ctas,)](
+@@ -243,7 +244,7 @@
+         grad_hidden,
+         grad_adapter,
+         dy.size(1),
+-        _EXPERTS,
++        offsets.numel(),
+         _RANK,
+         _ROW_TILE,
+         _WIDTH_TILE,
+@@ -254,7 +255,7 @@
+         num_stages=_STAGES,
+         enable_fp_fusion=False,
+     )
+-    if QAT_GRAPH_A and sorted_experts:
++    if QAT_GRAPH_A and sorted_experts and offsets.numel() == _EXPERTS:
+         return grad_hidden, grad_adapter, row_tiles
+     if dropped is not None:
+         return grad_hidden, grad_adapter, _short_a_weight(dropped, grad_hidden, offsets, row_tiles)
+@@ -363,3 +364,19 @@
+                 dropped = torch.zeros((_ROW_TILE, sum(_WIDE_WIDTHS) - width), **kwargs)
+             _launch(dy, adapter, hidden, offsets, ctas, sorted_experts=sorted_experts, dropped=dropped)
+     _warmed_grids[device] = ctas
++
++
++def local_adapter_b_gradients(dy, adapter, hidden, offsets, schedule):
++    """Share the forward row prefix and consume unscaled dY for both rank-local B products."""
++    if (
++        dy.ndim != 2
++        or dy.size(1) not in _WIDE_WIDTHS
++        or adapter.shape != (16, 32, dy.size(1))
++        or hidden.shape != (dy.size(0), 32)
++        or schedule.shape != (32,)
++        or offsets.shape != (16,)
++        or dy.dtype != torch.bfloat16
++        or not dy.is_contiguous()
++    ):
++        raise RuntimeError("Invalid Lightning rank-local B operands.")
++    return _launch(dy, adapter, hidden, offsets, 132 * _CTAS_PER_SM, sorted_experts=True, row_tiles=schedule)
+--- a/halo/kernels/routed_a_adjoint.py
++++ b/halo/kernels/routed_a_adjoint.py
+@@ -53,7 +53,7 @@
+         x = tl.load(source + token[:, None] * width + feature[None, :], live[:, None], 0)
+         grad = tl.load(latent_grad + row[:, None] * 32 + rank[None, :], live[:, None], 0)
+         keep = tl.reshape((bits.to(tl.uint32)[:, :, None] >> tl.arange(0, 8)[None, None, :]) & 1, (depth, tile))
+-        if ordered is None:
++        if ordered is None and width == 1856:
+             positive = tl.where(x.to(tl.float32) <= 0.0, 0.0, x.to(tl.float32))
+             x = (positive * positive).to(tl.bfloat16)
+         operand = ((x.to(tl.float32) * keep.to(tl.float32)) * scale).to(tl.bfloat16)
+@@ -146,3 +146,18 @@
+     result = _launch(source, ordered, mask, grad, offsets, schedule)
+     _report(device, width)
+     return result
++
++
++def local_adapter_a_gradient(source, mask, grad, offsets, schedule):
++    """Rebuild dropped tiles in registers using the forward Philox bits, including W2 ReLU²."""
++    rows, width = source.shape
++    if (
++        width not in (1856, 2688)
++        or offsets.shape != (16,)
++        or schedule.shape != (32,)
++        or mask.shape != (rows, width // 8)
++        or grad.shape != (rows, 32)
++        or mask.dtype != torch.uint8
++    ):
++        raise RuntimeError("Invalid Lightning rank-local A operands.")
++    return _launch(source, None, mask, grad, offsets, schedule)
+--- a/halo/kernels/routed_gather_dropout.py
++++ b/halo/kernels/routed_gather_dropout.py
+@@ -487,14 +487,16 @@
+     logger.info("Lightning used paired BF16 adapter dropout with full Philox products on %s.", device)
+
+
+-def _launch_cold_a(source, order, clean, weight, offsets, threads, seed, offset, archive=None, *, intragraph=None):
++def _launch_cold_a(source, order, clean, weight, offsets, threads, seed, offset, archive=None, *, intragraph=None, schedule=None):
++    local = schedule is not None
++    paired = _WIDE_PACKET or local
+     rows = source.size(0) if order is None else order.numel()
+-    if _WIDE_PACKET and (archive is None or source.size(1) not in (1856, 2688) or threads != 132 * 2048):
++    if paired and (archive is None or source.size(1) not in (1856, 2688) or threads != 132 * 2048):
+         raise ValueError("Paired Lightning dropout requires an H100 SXM and packed rank-32 mask storage.")
+     result = source.new_empty((rows, 32))
+-    prefix = routed_row_tile_ends(offsets)
++    prefix = schedule if local else routed_row_tile_ends(offsets)
+     packet = offset // 4 if intragraph is None else offset
+-    _cold_a_kernel[(triton.cdiv(rows, 64) + 127,)](
++    _cold_a_kernel[(triton.cdiv(rows, 64) + offsets.numel() - 1,)](
+         source,
+         order,
+         clean,
+@@ -512,11 +514,11 @@
+         KEPT_PROBABILITY,
+         SCALE,
+         64,
+-        64 if _WIDE_PACKET else 32,
+-        128,
++        64 if paired else 32,
++        offsets.numel(),
+         intragraph,
+-        bool(JOINED_ROWS & 1 and order is None),
+-        _WIDE_PACKET,
++        source.size(1) == 1856 if local else bool(JOINED_ROWS & 1 and order is None),
++        paired,
+         enable_fp_fusion=False,
+         num_warps=4,
+         num_stages=3,
+@@ -524,6 +526,50 @@
+     if _WIDE_PACKET and rows > 64:
+         _note_paired(source.device)
+     return result
++
++
++@cache
++def _local_generator(device):
++    props = torch.cuda.get_device_properties(device)
++    if (
++        (props.major, props.minor, props.multi_processor_count, props.max_threads_per_multi_processor)
++        != (9, 0, 132, 2048)
++        or "H100" not in props.name
++        or triton.__version__ != "3.6.0"
++    ):
++        raise RuntimeError("Local packed dropout requires the pinned H100 SXM image.")
++    logger.info("Using rank-local packed Philox and fused rank-32 adapter adjoints on %s.", device)
++    return load_native_philox_reservation()
++
++
++def local_adapter(source, weight, offsets):
++    """Project sorted BF16 rows and archive one bit per element for both rank-local adjoints."""
++    rows, width = source.shape
++    if (
++        width not in (2688, 1856)
++        or not 0 < source.numel() < 1 << 31
++        or weight.shape != (16, width, 32)
++        or offsets.shape != (16,)
++        or source.dtype != torch.bfloat16
++        or weight.dtype != torch.bfloat16
++        or offsets.dtype != torch.int32
++        or source.device.type != "cuda"
++        or any(t.device != source.device or not t.is_contiguous() or t.data_ptr() % 16 for t in (source, weight, offsets))
++        or torch.cuda.is_current_stream_capturing()
++    ):
++        raise RuntimeError("Expected native sorted aligned BF16 Lightning rows on one eager EP8 rank.")
++    reserve = _local_generator(source.device)
++    threads = 132 * 2048
++    # Before the grid saturates, each active lane owns a single eight-value packet.
++    advance = triton.cdiv(source.numel(), 4 * threads) * 4
++    schedule = routed_row_tile_ends(offsets, sorted_experts=True)
++    bits = torch.empty((rows, width // 8), dtype=torch.uint8, device=source.device)
++    activated = torch.empty_like(source) if width == 1856 else None
++    seed, offset = reserve_native_philox(reserve, source.device.index, advance)
++    hidden = _launch_cold_a(
++        source, None, activated, weight, offsets, threads, seed, offset, bits, schedule=schedule
++    )
++    return source if activated is None else activated, hidden, bits, schedule
+
+
+ _graph_reservations = {}
+--- a/halo/kernels/local_fp8.py
++++ b/halo/kernels/local_fp8.py
+@@ -3,14 +3,14 @@
+ import logging
+
+ import torch
+-import torch.nn.functional as F
+ from torch.autograd.function import once_differentiable
+
+-from halo.kernels.grouped_mm import grouped_mm_grads
+ from halo.kernels.lowp.frozen_lightning import encode_frozen_bank
+ from halo.kernels.nemotron_fp8 import project_fp8
+-from halo.kernels.relu_squared import relu_squared
+ from halo.kernels.nemotron_grouped_lora import _grouped_lora_tile_ends
++from halo.kernels.routed_a_adjoint import local_adapter_a_gradient
++from halo.kernels.routed_gather_dropout import local_adapter
++from halo.kernels.routed_up_b_adjoint import local_adapter_b_gradients
+
+
+ def banks(weight):
+@@ -34,30 +34,21 @@
+     @staticmethod
+     def forward(ctx, x, a, b, offsets, pair):
+         forward, transposed, scales = pair
+-        if offsets.dtype != torch.int32 or not offsets.is_contiguous() or not x.is_contiguous():
+-            raise RuntimeError("Expected native sorted Lightning expert rows.")
+-        raw = x if x.size(1) == 1856 else None
+-        if raw is not None:
+-            with torch.autocast("cuda", enabled=False):
+-                x = relu_squared(raw)
+-        dropped, mask = torch.ops.aten.native_dropout.default(x, 0.05, True)
+-        h = F.grouped_mm(dropped, a, offs=offsets)
+-        ctx.save_for_backward(raw if raw is not None else dropped, mask, a, b, h, offsets, transposed, scales)
++        source = x
++        x, h, mask, schedule = local_adapter(source, a, offsets)
++        ctx.save_for_backward(source, mask, a, b, h, offsets, transposed, scales, schedule)
+         return _product(x, forward, scales, h, b, offsets)
+
+     @staticmethod
+     @once_differentiable
+     def backward(ctx, grad):
+-        dropped, mask, a, b, h, offsets, transposed, scales = ctx.saved_tensors
++        source, mask, a, b, h, offsets, transposed, scales, schedule = ctx.saved_tensors
+         g = grad.contiguous()
+-        dh, db = grouped_mm_grads(h, b, g * 2.0, offsets, True, True)
+-        raw = dropped if dropped.size(1) == 1856 else None
+-        if raw is not None:
+-            with torch.autocast("cuda", enabled=False):
+-                dropped = torch.ops.aten.native_dropout_backward.default(relu_squared(raw), mask, 1.0 / 0.95)
+-        _, da = grouped_mm_grads(dropped, a, dh, offsets, False, True)
++        dh, db = local_adapter_b_gradients(g, b, h, offsets, schedule)
++        da = local_adapter_a_gradient(source, mask, dh, offsets, schedule)
++        raw = source if source.size(1) == 1856 else None
+         dx = _product(g, transposed, scales, dh, a, offsets, mask, raw)
+         return dx, da, db, None, None
+
+
+ def prepare(layers):

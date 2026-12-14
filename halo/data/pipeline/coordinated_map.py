@@ -7,21 +7,17 @@ import inspect
 import logging
 import os
 import shutil
-import tempfile
 import types
 import uuid
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor
-from multiprocessing import get_context
 from typing import Any
 
 import datasets
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
-from datasets import Dataset, DatasetDict, concatenate_datasets, load_from_disk
+from datasets import Dataset, DatasetDict, load_from_disk
 from datasets import fingerprint as hf_fingerprint
-from multiprocess import get_start_method
 from multiprocess.reduction import ForkingPickler
 from trl.data_utils import _pack_bfd, _pack_wrapped
 
@@ -38,15 +34,12 @@ from halo.hardware import available_cpu_count
 from halo.runtime.collectives import broadcast_from_rank0
 from halo.runtime.consensus import store_join_recorded_failure
 from halo.runtime.filesystem import fs_aware_makedirs, is_fs_load_rank
-from halo.runtime.ranks import get_global_rank, get_global_world_size, get_local_world_size, is_local_main_process
+from halo.runtime.ranks import get_global_rank, get_local_world_size, is_local_main_process
 
 logger = logging.getLogger(__name__)
 
 # Where :func:`scratch_dataset_maps` redirects coordinated operations, for its block.
 _scratch_cache_dir: str | None = None
-
-# Entries live only until the coordinated operation and all its forked workers have finished.
-_forked_map_callables: dict[str, Callable] = {}
 
 # The rows TRL's ``pack_dataset`` packs as one unit: its batched map leaves ``batch_size`` at the datasets default.
 _PACK_BATCH_ROWS = inspect.signature(Dataset.map).parameters["batch_size"].default
@@ -163,10 +156,6 @@ class _PickledOnceCallable:
         return _load_map_callable, (self._payload, self._cache_key)
 
 
-def _call_forked_map(key: str, *args, **kwargs):
-    return _forked_map_callables[key](*args, **kwargs)
-
-
 def _remove_columns_by_split(
     dataset: DatasetDict, remove_columns: str | list[str] | None
 ) -> dict[str, list[str]] | None:
@@ -211,8 +200,6 @@ def _cached_map_or_filter(
     num_proc: int,
     op_kwargs: dict,
     cache_key_extras: dict | None = None,
-    *,
-    reuse_forked_callable: bool = False,
 ) -> Dataset | DatasetDict:
     """Shared body of the map and filter seams, so they cannot drift on which kwargs they refuse, which callables they
     reject or what enters the cache name."""
@@ -239,27 +226,13 @@ def _cached_map_or_filter(
             run_operation = functools.partial(_map_with_columns_by_split, dataset)
             op_kwargs = {**op_kwargs, "remove_columns": by_split}
 
-    handle = None
-    if reuse_forked_callable and isinstance(fn, _PickledOnceCallable) and get_start_method() == "fork":
-        # The stable handle also keeps the fingerprint that datasets gives the mapped rows reusable.
-        # A concurrent map of the same cache key gets its own registration and releases only that entry.
-        handle = cache_file_name
-        if _forked_map_callables.setdefault(handle, fn) is not fn:
-            handle = uuid.uuid4().hex
-            _forked_map_callables[handle] = fn
-        fn = functools.partial(_call_forked_map, handle)
-
-    try:
-        return coordinated_dataset_operation(
-            lambda **kwargs: run_operation(fn, desc=desc, **op_kwargs, **kwargs),
-            dataset=dataset,
-            operation_name=operation_name,
-            num_proc=num_proc,
-            cache_file_name=cache_file_name,
-        )
-    finally:
-        if handle is not None:
-            del _forked_map_callables[handle]
+    return coordinated_dataset_operation(
+        lambda **kwargs: run_operation(fn, desc=desc, **op_kwargs, **kwargs),
+        dataset=dataset,
+        operation_name=operation_name,
+        num_proc=num_proc,
+        cache_file_name=cache_file_name,
+    )
 
 
 def coordinated_map(
@@ -268,88 +241,11 @@ def coordinated_map(
     desc: str | None = None,
     num_proc: int = DATASET_NUM_PROC,
     cache_key_extras: dict | None = None,
-    *,
-    reuse_forked_callable: bool = False,
     **map_kwargs,
 ) -> Dataset | DatasetDict:
     """COLLECTIVE: a deterministically-cached ``dataset.map``; ``cache_key_extras`` keys the output-affecting tunables
-    the function's source and closure do not show. Set ``reuse_forked_callable`` only for state that forked workers
-    can use directly. Other start methods keep the serialized transport."""
-    return _cached_map_or_filter(
-        "map",
-        dataset,
-        map_fn,
-        desc,
-        num_proc,
-        map_kwargs,
-        cache_key_extras,
-        reuse_forked_callable=reuse_forked_callable,
-    )
-
-
-_arrow_shard_worker: tuple[Dataset, Callable, pa.Schema, int] | None = None
-
-
-def _init_arrow_shard_worker(dataset: Dataset, encode: Callable, schema: pa.Schema, batch_size: int) -> None:
-    global _arrow_shard_worker
-    _arrow_shard_worker = dataset, encode, schema, batch_size
-
-
-def _write_arrow_shard(spec: tuple[int, int, str]) -> str:
-    if _arrow_shard_worker is None:
-        raise RuntimeError("The Arrow map worker has no input.")
-    dataset, encode, schema, batch_size = _arrow_shard_worker
-    first, end, path = spec
-    with pa.OSFile(path, "wb") as sink, pa.ipc.new_stream(sink, schema) as writer:
-        for start in range(first, end, batch_size):
-            writer.write_table(encode(dataset[start : min(start + batch_size, end)]))
-    return path
-
-
-def coordinated_arrow_text_map(
-    dataset: Dataset,
-    encode: Callable,
-    *,
-    schema: pa.Schema,
-    desc: str,
-    batch_size: int,
-    num_proc: int,
-    cache_key_extras: dict,
-) -> Dataset:
-    """Map packed-text batches to Arrow. In a single-rank scratch bake, fork workers can write the output shards."""
-    kwargs = {"batched": True, "batch_size": batch_size, "remove_columns": list(dataset.column_names)}
-    scratch = _scratch_cache_dir
-    if (
-        scratch is None
-        or get_global_world_size() != 1
-        or not 1 < num_proc <= len(dataset)
-        or dataset.format["type"] != "arrow"
-        or get_start_method() != "fork"
-    ):
-        return coordinated_map(
-            dataset, encode, desc, num_proc, cache_key_extras, reuse_forked_callable=True, **kwargs
-        )
-
-    name = map_cache_file_name("map", encode, dataset, desc, kwargs, cache_key_extras=cache_key_extras)
-
-    def write(*, num_proc, cache_file_name, load_from_cache_file):
-        directory = tempfile.mkdtemp(prefix="direct-arrow-", dir=os.path.dirname(cache_file_name))
-        width, extra = divmod(len(dataset), num_proc)
-        bounds = [index * width + min(index, extra) for index in range(num_proc + 1)]
-        jobs = [
-            (bounds[index], bounds[index + 1], os.path.join(directory, f"part-{index}.arrow"))
-            for index in range(num_proc)
-        ]
-        with ProcessPoolExecutor(
-            max_workers=num_proc,
-            mp_context=get_context("fork"),
-            initializer=_init_arrow_shard_worker,
-            initargs=(dataset, encode, schema, batch_size),
-        ) as pool:
-            files = list(pool.map(_write_arrow_shard, jobs))
-        return concatenate_datasets([Dataset.from_file(path) for path in files], split=dataset.split)
-
-    return coordinated_dataset_operation(write, dataset, f"map operation ({desc})", num_proc, name)
+    the function's source and closure do not show."""
+    return _cached_map_or_filter("map", dataset, map_fn, desc, num_proc, map_kwargs, cache_key_extras)
 
 
 def coordinated_filter(

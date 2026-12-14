@@ -10,10 +10,12 @@ import pytest
 import torch
 from torch import nn
 from torch.utils.checkpoint import checkpoint
+from transformers.modeling_layers import GradientCheckpointingLayer
 
 from halo.models.gradient_checkpointing import (
     RecomputeScope,
     active_recompute_scope,
+    enable_scoped_gradient_checkpointing,
     scoped_checkpoint_func,
 )
 
@@ -126,6 +128,71 @@ def test_scoped_checkpoint_func_is_idempotent():
     assert scoped_checkpoint_func(once) is once
 
 
+@functools.wraps(checkpoint)
+def _forwarding_checkpoint(function, *args, **kwargs):
+    return checkpoint(function, *args, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("checkpoint_func", "call_kwargs", "expected", "cold_grad_enabled"),
+    [
+        pytest.param(functools.partial(checkpoint, use_reentrant=True), {}, True, False, id="rng-default"),
+        pytest.param(
+            functools.partial(checkpoint, use_reentrant=True, preserve_rng_state=True),
+            {"preserve_rng_state": False},
+            False,
+            False,
+            id="rng-disabled-at-call",
+        ),
+        pytest.param(
+            functools.partial(checkpoint, use_reentrant=True, preserve_rng_state=False),
+            {"preserve_rng_state": True},
+            True,
+            False,
+            id="rng-enabled-at-call",
+        ),
+        pytest.param(checkpoint, {"use_reentrant": True}, True, False, id="reentrant-at-call"),
+        pytest.param(
+            functools.partial(checkpoint, use_reentrant=True),
+            {"use_reentrant": False},
+            False,
+            True,
+            id="non-reentrant",
+        ),
+        pytest.param(
+            functools.partial(_forwarding_checkpoint, use_reentrant=True),
+            {},
+            False,
+            False,
+            id="unknown-wrapper",
+        ),
+    ],
+)
+def test_checkpoint_reentrant_rng_metadata(checkpoint_func, call_kwargs, expected, cold_grad_enabled):
+    scopes = []
+    passes = []
+
+    def body(x):
+        scope = active_recompute_scope()
+        scopes.append(scope)
+        passes.append((scope.is_recompute, scope.reentrant_with_rng, torch.is_grad_enabled()))
+        return x.square()
+
+    x = torch.tensor([2.0], requires_grad=True)
+    result = scoped_checkpoint_func(checkpoint_func)(body, x, **call_kwargs)
+    assert active_recompute_scope() is None
+    result.sum().backward()
+
+    assert passes == [(False, expected, cold_grad_enabled), (True, expected, True)]
+    assert scopes[0] is scopes[1]
+    torch.testing.assert_close(x.grad, torch.tensor([4.0]))
+    assert active_recompute_scope() is None
+
+
+def test_unconfigured_scope_does_not_advertise_reentrant_rng():
+    assert RecomputeScope().reentrant_with_rng is False
+
+
 def test_the_recompute_releases_its_slots():
     owner, scope = _Owner(), RecomputeScope()
     with scope:
@@ -186,6 +253,62 @@ def test_a_reentrant_layers_cache_dies_with_its_recompute():
     gc.collect()
     assert alive_at_backward == [(index, list(range(index))) for index in reversed(range(LAYERS))]
     assert _alive(caches) == [], "a replay cache outlived the backward while the loss is still held"
+
+
+class _PolicyLayer(GradientCheckpointingLayer):
+    def __init__(self):
+        super().__init__()
+        self.passes = []
+
+    def forward(self, value):
+        scope = active_recompute_scope()
+        self.passes.append(None if scope is None else scope.is_recompute)
+        return value * 2
+
+
+class _PolicyModel(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layers = nn.ModuleList([_PolicyLayer() for _ in range(4)])
+        self.enables = 0
+
+    def gradient_checkpointing_enable(self, gradient_checkpointing_kwargs, every_n_layers, offload):
+        self.enables += 1
+        assert gradient_checkpointing_kwargs == {"use_reentrant": True}
+        assert not offload
+        for index, layer in enumerate(self.layers):
+            layer.gradient_checkpointing = index % every_n_layers == 0
+            layer._gradient_checkpointing_func = functools.partial(checkpoint, **gradient_checkpointing_kwargs)
+
+    def forward(self, value):
+        for layer in self.layers:
+            value = layer(value)
+        return value
+
+
+def test_retained_decoder_layers_are_applied_when_ep_enables_and_reenables(monkeypatch):
+    model = _PolicyModel()
+    monkeypatch.setattr("halo.models.gradient_checkpointing.plan_layers", lambda model: model.layers)
+    options = {"use_reentrant": True, "every_n_layers": 2, "retain_decoder_layers": [2]}
+    enable_scoped_gradient_checkpointing(model, gradient_checkpointing_kwargs=options)
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs=options)
+    assert model.enables == 2
+    assert [layer.gradient_checkpointing for layer in model.layers] == [True, False, False, False]
+    value = torch.ones(1, requires_grad=True)
+    model(value).sum().backward()
+    assert torch.equal(value.grad, torch.full_like(value, 16))
+    assert [layer.passes for layer in model.layers] == [[False, True], [None], [None], [None]]
+
+
+@pytest.mark.parametrize("value", ["1", [True], [-1], [4], [2, 2]])
+def test_invalid_retained_decoder_layers_are_rejected_before_enable(monkeypatch, value):
+    model = _PolicyModel()
+    monkeypatch.setattr("halo.models.gradient_checkpointing.plan_layers", lambda model: model.layers)
+    with pytest.raises(ValueError, match="retain_decoder_layers"):
+        enable_scoped_gradient_checkpointing(
+            model, gradient_checkpointing_kwargs={"use_reentrant": True, "retain_decoder_layers": value}
+        )
+    assert model.enables == 0
 
 
 if __name__ == "__main__":
