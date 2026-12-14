@@ -206,7 +206,9 @@ class _Head:
         hidden = weight.new_zeros((_CHUNK, _WIDTH))
         labels = weight.new_zeros((_CHUNK,), dtype=torch.long)
         loss = weight.new_empty((_CHUNK,), dtype=torch.float32)
-        _block(hidden, labels, weight, self, _workspace(weight.device), loss, torch.empty_like(loss))
+        work = _workspace(weight.device)
+        for rows in range(128, _CHUNK + 1, 128):
+            _block(hidden[:rows], labels[:rows], weight, self, work, loss[:rows], torch.empty_like(loss[:rows]))
 
     def check(self, weight):
         if (

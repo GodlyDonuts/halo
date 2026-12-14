@@ -51,6 +51,9 @@ Three optional switches alter the order of arithmetic on this single-rank recipe
   non-target probabilities by a per-row upper bound, run the E4M3 product and add the BF16 target
   weight times the signed target coefficient. The loss reduction uses FP32. Quantization changes
   gradients, so compare the loss and gradient norms throughout the run.
+  With `HALO_NEMOTRON_ACTIVE_HEAD` the QAT path selects supervised target positions before the
+  decoder, then packs the corresponding hidden states in multiples of 128 rows. It warms each
+  possible last chunk during initialization. The backward pass scatters into the original positions.
 - `HALO_NEMOTRON_QAT_WIDE_PACKET=1` uses paired BF16 activation, dropout and a 64-column K tile in
   the two routed rank-32 input adapters. It requires the short graphed adapters or both cold adapters
   with expert tape on one H100 SXM. The native Philox reservation and ten rounds are unchanged.

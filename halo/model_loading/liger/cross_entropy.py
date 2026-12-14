@@ -248,21 +248,31 @@ class _SupervisedRows(torch.autograd.Function):
         return output, None, None
 
 
-def _supervised_input(hidden, labels, shifted, ignore):
+def _active_rows(labels, shifted, ignore):
     """Keep the original next-token shift within each document batch before flattening."""
     if shifted is None:
-        if labels is None or labels.shape != hidden.shape[:-1]:
+        if labels is None or labels.ndim != 2:
             raise ValueError("Supervised head requires full-length labels.")
         shifted = F.pad(labels, (0, 1), value=ignore)[..., 1:]
-    if shifted.shape != hidden.shape[:-1] or shifted.dtype != torch.long or shifted.device != hidden.device:
+    if shifted.ndim != 2 or shifted.dtype != torch.long:
+        raise ValueError("Expected a batch of int64 labels.")
+    return shifted, torch.nonzero(shifted.reshape(-1) != ignore, as_tuple=True)[0]
+
+
+def _supervised_input(hidden, labels, shifted, ignore, *, selected_rows=None):
+    if selected_rows is None:
+        shifted, rows = _active_rows(labels, shifted, ignore)
+    else:
+        shifted, rows = selected_rows
+    if shifted.shape != hidden.shape[:-1] or shifted.device != hidden.device:
         raise ValueError("Expected aligned int64 causal targets on the hidden-state device.")
     targets = shifted.reshape(-1)
-    rows = torch.nonzero(targets != ignore, as_tuple=True)[0]
     count = rows.numel()
     if not count:
         raise ValueError("Supervised head found no scored labels.")
-    # Avoid a short GEMM tail. An incomplete final tile can change BF16 dHidden rounding.
-    padded = min(targets.numel(), (count + 1023) // 1024 * 1024)
+    # Native row-scaled QAT accepts one 128-row output tile. Keep the Liger policy unchanged.
+    tile = 128 if SCORE_MODE else 1024
+    padded = min(targets.numel(), (count + tile - 1) // tile * tile)
     logger.info("Lightning supervised head %d valid rows of %d rounded to %d.", count, targets.numel(), padded)
     if padded == targets.numel():
         return hidden, shifted.contiguous()
@@ -272,7 +282,7 @@ def _supervised_input(hidden, labels, shifted, ignore):
 
 
 def _fused_causal_lm_loss(
-    model: nn.Module, transform, hidden_states: torch.Tensor, labels, shift_labels, kwargs: dict
+    model: nn.Module, transform, hidden_states: torch.Tensor, labels, shift_labels, kwargs: dict, *, selected_rows=None
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """The fused loss and token accuracy over the kept hidden states, the logit scale folded onto them."""
     if getattr(model.lm_head, "bias", None) is not None:
@@ -302,7 +312,7 @@ def _fused_causal_lm_loss(
             fused_hidden_states.numel() // width, width, vocab, weight.element_size()
         )
         kwargs = {**kwargs, "chunk_mem_const": chunks}
-    if env_flag("HALO_NEMOTRON_ACTIVE_HEAD") and fused_hidden_states.numel() >= 8192 * weight.size(1):
+    if env_flag("HALO_NEMOTRON_ACTIVE_HEAD") and (SCORE_MODE or fused_hidden_states.numel() >= 8192 * weight.size(1)):
         if (
             not env_flag("HALO_NEMOTRON_FROZEN_HEAD_CHUNKS")
             or get_config_field(model.config, "model_type") != "nemotron_h"
@@ -324,7 +334,11 @@ def _fused_causal_lm_loss(
                 "The supervised Lightning head requires a frozen BF16 Hopper projection and scalar SFT loss."
             )
         fused_hidden_states, shift_labels = _supervised_input(
-            fused_hidden_states, labels, shift_labels, kwargs.get("ignore_index", LABEL_IGNORE_INDEX)
+            fused_hidden_states,
+            labels,
+            shift_labels,
+            kwargs.get("ignore_index", LABEL_IGNORE_INDEX),
+            selected_rows=selected_rows,
         )
         labels = None
     if SCORE_MODE:
@@ -374,6 +388,10 @@ def build_lce_forward(router_aux_loss_in_head: bool = False, fp32_logits: bool =
         if router_logits_flag is not None:
             kwargs["output_router_logits"] = router_logits_flag
 
+        # Nonzero must know the output size on the host. Resolve it before launching the decoder.
+        selected_rows = None
+        if SCORE_MODE and skip_logits and env_flag("HALO_NEMOTRON_ACTIVE_HEAD"):
+            selected_rows = _active_rows(labels, shift_labels, kwargs.get("ignore_index", LABEL_IGNORE_INDEX))
         cache_name = resolve_cache_name(self.model.forward)
         outputs = self.model(
             input_ids=input_ids,
@@ -390,7 +408,7 @@ def build_lce_forward(router_aux_loss_in_head: bool = False, fp32_logits: bool =
         logits = loss = token_accuracy = None
         if skip_logits:
             loss, token_accuracy = _fused_causal_lm_loss(
-                self, transform, kept_hidden_states, labels, shift_labels, kwargs
+                self, transform, kept_hidden_states, labels, shift_labels, kwargs, selected_rows=selected_rows
             )
         else:
             logits = transform.project(self.lm_head, kept_hidden_states)
