@@ -8,7 +8,7 @@ from peft.tuners.lora.layer import Linear
 from torch import nn
 
 from halo.env import env_flag, env_non_negative_int
-from halo.kernels.lowp.mamba_fp8 import DENSE_DTYPE
+from halo.kernels.lowp.mamba_fp8 import DENSE_DTYPE, enabled_attention_product
 from halo.kernels.mamba_lora_residual import (
     ATTENTION_MASK,
     AttentionLoraInputAdjoint,
@@ -99,7 +99,8 @@ def _weights(layer, mamba, width=_IN, columns=_OUT):
             or _observed(p)
             or p.weight.shape != size
             or p.weight.requires_grad != trainable
-            or p.weight.dtype != (DENSE_DTYPE if mamba and not trainable else torch.bfloat16)
+            or p.weight.dtype
+            != (DENSE_DTYPE if not trainable and (mamba or enabled_attention_product(size)) else torch.bfloat16)
             or type(p.weight) is not nn.Parameter
             or not p.weight.is_contiguous()
             or p.weight.device != base.weight.device

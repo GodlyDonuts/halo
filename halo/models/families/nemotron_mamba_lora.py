@@ -13,8 +13,10 @@ from transformers.models.nemotron_h.modeling_nemotron_h import (
 
 from halo.env import env_flag
 from halo.kernels.lowp.mamba_fp8 import (
+    ATTENTION_QO,
     DENSE_DTYPE,
     FP8_MAMBA,
+    enabled_attention_product,
     enabled_mamba_product,
     install_frozen_product,
 )
@@ -81,6 +83,8 @@ class _RankVariant(LoraLinearForwardVariant):
         scale = layer.scaling[active_adapter]
         dropout = layer.lora_dropout[active_adapter]
         if attention and not _unobserved(a, b, dropout):
+            if enabled_attention_product(layer.get_base_layer().weight.shape):
+                raise RuntimeError("Frozen Q/O adjoints cannot bypass adapter hooks.")
             return result + b(a(dropout(x))) * scale
         device = result.device
         columns = b.out_features
@@ -118,7 +122,8 @@ class _RankVariant(LoraLinearForwardVariant):
                 and a.bias is None
                 and is_mamba_lora_input_adjoint_warm(device, a.in_features)
                 and type(base.weight) is nn.Parameter
-                and base.weight.dtype == (torch.bfloat16 if attention else DENSE_DTYPE)
+                and base.weight.dtype
+                == (torch.bfloat16 if attention and not enabled_attention_product(base.weight.shape) else DENSE_DTYPE)
                 and base.weight.device == device
                 and base.weight.is_contiguous()
                 and base.weight.data_ptr() % 16 == 0
@@ -264,10 +269,15 @@ def install_nemotron_mamba_lora(model: nn.Module, *, lowp=None, rows=None) -> No
     installed = {}
     attached = 0
     attention_count = 0
+    attention_banks = 0
     for mixer in model.modules():
         if ATTENTION_MASK and isinstance(mixer, NemotronHAttention):
             for role, width, columns in _ATTENTION:
-                attention_count += _install_projection(getattr(mixer, role), width, columns, attention=True)
+                projection = getattr(mixer, role)
+                attention_count += _install_projection(projection, width, columns, attention=True)
+                if enabled_attention_product((columns, width)):
+                    install_frozen_product(projection.base_layer, rows, warm=attention_banks < 2, attention=True)
+                    attention_banks += 1
         if isinstance(mixer, NemotronHMamba2Mixer):
             for role, width, columns in _PROJECTIONS:
                 projection = getattr(mixer, role)
@@ -275,6 +285,10 @@ def install_nemotron_mamba_lora(model: nn.Module, *, lowp=None, rows=None) -> No
                 if enabled_mamba_product((columns, width)):
                     install_frozen_product(projection.base_layer, rows, warm=role not in installed)
                     installed[role] = installed.get(role, 0) + 1
+    if ATTENTION_QO:
+        if attention_banks != 12:
+            raise RuntimeError("Expected all six Lightning Q and O products.")
+        logger.info("Lightning warmed twelve frozen Q/O contracts at %d tokens.", rows)
     if ATTENTION_MASK and (attention_count != 24 or FP8_MAMBA != 3):
         raise RuntimeError("Expected six complete Lightning attention modules and both native QAT Mamba products.")
     if FP8_MAMBA:

@@ -193,6 +193,7 @@ Read from the environment (not the YAML); set in the launch command / `.env`. To
 | `HALO_NEMOTRON_QAT_GRAPH_A` | off | Fuse LoRA A with native graph dropout for fully retained 1K, 2K and 4K Lightning rows. Requires E4M3 QAT, both TMA input adjoints and the short B schedule. |
 | `HALO_NEMOTRON_QAT_DENSE_STORAGE` | off | Use only E4M3 storage for the frozen Mamba and shared expert products of Lightning QAT. Requires mode 3 and adapter-only training. |
 | `HALO_NEMOTRON_QAT_DENSE_MASK` | off | Pack eight native dropout decisions per byte for Lightning's two dense Mamba rank-32 adapters on one H100 SXM. |
+| `HALO_NEMOTRON_QAT_ATTENTION_QO` | off | Use E4M3 weights and row-scaled activations for Lightning Q and O forward and input gradients on one Hopper. Requires native QAT, dense storage and attention masks. K and V remain BF16. |
 | `HALO_NEMOTRON_QAT_ATTENTION_MASK` | off | Pack rank-32 attention dropout and join the BF16 input gradients. Requires dense masks and all 24 adapters on one Hopper. |
 | `HALO_NEMOTRON_QAT_COLD_MAMBA` | off | Fuse dropout with the first adapter product in eager checkpoint forwards. Requires a warmed rank-32 projection and at least 16,384 tokens at a supported layout. |
 | `HALO_NEMOTRON_QAT_HEAD` | 0 | Select the frozen Lightning vocabulary QAT gradient with BF16 logits (1) or E4M3 logits (2). Modes 3 and 4 also separate the target gradient. Requires the single-GPU frozen chunked head. |

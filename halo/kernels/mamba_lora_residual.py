@@ -9,7 +9,7 @@ from torch.autograd.function import once_differentiable
 
 from halo.env import env_flag
 from halo.kernels.lora_rank_scale import RANK_SCALE, double_rank_inputs, warm_rank_scale
-from halo.kernels.lowp.mamba_fp8 import FP8_MAMBA, mamba_input_gradient
+from halo.kernels.lowp.mamba_fp8 import DENSE_DTYPE, FP8_MAMBA, enabled_attention_product, mamba_input_gradient
 from halo.kernels.mamba_adapter_mask import dense_dropout, warm_dense_dropout
 from halo.kernels.routed_gather_dropout import _keep_pair
 
@@ -242,9 +242,10 @@ class MambaLoraInputAdjoint(torch.autograd.Function):
             dx = None
             if ctx.needs_input_grad[1]:
                 if getattr(ctx, "attention", False):
-                    if not ATTENTION_MASK or frozen.dtype != torch.bfloat16 or frozen.requires_grad:
-                        raise RuntimeError("Expected a frozen BF16 attention projection.")
-                    frozen_dx = torch.mm(grad_base, frozen)
+                    dtype = DENSE_DTYPE if enabled_attention_product(frozen.shape) else torch.bfloat16
+                    if not ATTENTION_MASK or frozen.dtype != dtype or frozen.requires_grad:
+                        raise RuntimeError("Expected a frozen Lightning attention projection.")
+                    frozen_dx = mamba_input_gradient(grad_base, frozen, attention=True)
                     if not _attention_logged:
                         _attention_logged = True
                         logger.info("Lightning joined packed attention dropout after the BF16 base gradient.")
