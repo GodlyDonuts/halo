@@ -14,10 +14,13 @@ from torch.distributed.fsdp import FSDPModule
 from torch.distributed.tensor import DTensor
 from transformers.activations import ReLUSquaredActivation
 
+from halo.distributed.expert_parallel.families.nemotron_expert_tape import TENSOR_ROUTER, SelectedGate
 from halo.distributed.expert_parallel.families.nemotron_replay import install_expert_adjoints
 from halo.distributed.expert_parallel.moe_layer.layer import _SHARED_OVERLAP_ENABLED
 from halo.distributed.expert_parallel.moe_layer.shared_experts_layer import EPGroupLimitedMoELayerBase
 from halo.env import env_flag, env_non_negative_int
+from halo.kernels.fp32_matmul import mm_fp32
+from halo.kernels.lightning_router_vjp import warm_selected_rows
 from halo.kernels.lowp.frozen_lightning import (
     BANK_DTYPE,
     QAT_FP8,
@@ -149,19 +152,48 @@ class EPNemotronHMoELayer(EPGroupLimitedMoELayerBase):
 
     def _route_hidden_states(self, flat, **kwargs):
         tape = expert_frame.get()
-        if tape is None:
+        if tape is None and not TENSOR_ROUTER:
             return super()._route_hidden_states(flat, **kwargs)
         if (
-            tape.replay
-            or tape.ids is not None
+            (tape is not None and (tape.replay or tape.ids is not None))
             or not _frozen_router_weight(self.gate.weight)
             or not self.norm_topk_prob
             or self.top_k != 6
             or self._forced_topk_indices is not None
         ):
             raise RuntimeError("Expected unforced frozen sigmoid routing for Lightning expert tape.")
-        ids, gates = super()._route_hidden_states(flat, **kwargs)
-        tape.ids = ids
+        if TENSOR_ROUTER:
+            ids, gates = self._lightning_routes(flat, tape)
+        else:
+            ids, gates = super()._route_hidden_states(flat, **kwargs)
+        if tape is not None:
+            tape.ids = ids
+        return ids, gates
+
+    def _lightning_routes(self, flat, tape):
+        """Score BF16 gate inputs in FP32 and attach just the six sigmoid derivatives."""
+        weight = self.gate.weight
+        if (
+            not self.training
+            or self.n_group != 1
+            or self._capture_routing
+            or flat.shape != (getattr(self, "_tensor_router_rows", None), weight.size(1))
+            or flat.dtype != torch.bfloat16
+            or isinstance(flat, DTensor)
+            or not flat.is_contiguous()
+            or flat.device != weight.device
+            or (tape is None) != torch.is_grad_enabled()
+            or (tape is None and not flat.requires_grad)
+        ):
+            raise RuntimeError("Expected a bound Lightning router with native, unforced top-six selection.")
+        # The selection bias must not enter the differentiable probabilities.
+        with torch.autocast("cuda", enabled=False), torch.no_grad():
+            scores = self._routing_scores(mm_fp32(flat, weight.t()))
+            ids = torch.topk(self._selection_scores(scores), k=self.top_k, dim=-1, sorted=False).indices
+            selected = scores.gather(1, ids)
+        if tape is None:
+            selected = SelectedGate.apply(flat, weight, selected, ids)
+        gates = self._renormalize_topk_weights(selected) * self.routed_scaling_factor
         return ids, gates
 
     def _renormalize_topk_weights(self, weights):
@@ -709,6 +741,10 @@ def configure_nemotron_wide_routed_up(model: nn.Module, sequence_tokens: int, ba
         raise ValueError(
             "Graphed adapter A requires fully retained single-rank 1K, 2K or 4K Lightning with both TMA adjoints."
         )
+    if TENSOR_ROUTER and not (
+        QAT_FP8 and FP8_MAMBA == 3 and not _RETAIN_ROUTER_LOGITS and (QAT_GRAPH_A if short else EXPERT_TAPE)
+    ):
+        raise ValueError("Tensor-core routing requires native Lightning QAT with graph A or a full expert tape.")
     if QAT_FP8 and (short or FP8_MAMBA == 3):
         layers = tuple(layer for layer in model.modules() if isinstance(layer, EPNemotronHMoELayer))
         if len(layers) != 23 or get_global_world_size() != 1:
@@ -717,6 +753,26 @@ def configure_nemotron_wide_routed_up(model: nn.Module, sequence_tokens: int, ba
             rows = batch * sequence_tokens
             if not short and (not _PINNED_ROUTED_DOWN or (batch, sequence_tokens) not in WIDE_ROUTED_DOWN_SHAPES):
                 raise RuntimeError("Expected a supported EP1 Lightning checkpoint layout.")
+            if TENSOR_ROUTER:
+                for layer in layers:
+                    weight = layer.gate.weight
+                    if (
+                        not _frozen_router_weight(weight)
+                        or layer.n_group != 1
+                        or layer.ep_size != 1
+                        or layer.expert_tp_size != 1
+                        or hasattr(layer, "_tensor_router_rows")
+                    ):
+                        raise RuntimeError("Expected one frozen BF16 Lightning router on a single Hopper rank.")
+                    layer._tensor_router_rows = rows
+                device = layers[0].gate.weight.device
+                with torch.no_grad(), torch.autocast("cuda", enabled=False):
+                    sample = layers[0].gate.weight.new_zeros((rows, _LIGHTNING_ROUTER_WEIGHT[1]))
+                    mm_fp32(sample, layers[0].gate.weight.t())
+                    if short:
+                        warm_selected_rows(device)
+                del sample
+                logger.info("Lightning bound 23 BF16 tensor-core routers with FP32 scores at %d tokens.", rows)
             for i, layer in enumerate(layers):
                 shared = getattr(layer, layer._shared_expert_attr)
                 if type(shared.act_fn) is not ReLUSquaredActivation or hasattr(layer, "_shared_products"):

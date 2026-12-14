@@ -16,17 +16,18 @@ from halo.kernels.routed_gather_dropout import expert_frame
 from halo.models.checkpoint_input_offload import CheckpointInputOffload
 
 logger = logging.getLogger(__name__)
-_SPARSE_DX = env_flag("HALO_NEMOTRON_QAT_SPARSE_ROUTER")
+TENSOR_ROUTER = env_flag("HALO_NEMOTRON_QAT_TENSOR_ROUTER")
+_SPARSE_DX = TENSOR_ROUTER or env_flag("HALO_NEMOTRON_QAT_SPARSE_ROUTER")
 _RESIDENT = env_non_negative_int("HALO_NEMOTRON_EXPERT_TAPE_SLOTS", 0)
 
 
-class _GateEdge(torch.autograd.Function):
+class SelectedGate(torch.autograd.Function):
     """Propagate selected probability gradients through the frozen FP32 router."""
 
     @staticmethod
-    def forward(ctx, flat, weight, tape):
-        ctx.save_for_backward(weight, tape.selected, tape.ids)
-        return tape.selected
+    def forward(ctx, flat, weight, selected, ids):
+        ctx.save_for_backward(weight, selected, ids)
+        return selected
 
     @staticmethod
     @once_differentiable
@@ -35,11 +36,11 @@ class _GateEdge(torch.autograd.Function):
         # Each expert can win at most one slot per token. Forced and duplicate routes are excluded.
         ds = torch.ops.aten.sigmoid_backward.default(dprob, selected)
         if _SPARSE_DX:
-            return selected_rows(ds, ids, weight), None, None
+            return selected_rows(ds, ids, weight), None, None, None
         logits = ds.new_zeros((ds.size(0), weight.size(0)))
         logits.scatter_(1, ids, ds)
         with torch.autocast("cuda", enabled=False):
-            return logits.mm(weight.float()).bfloat16(), None, None
+            return logits.mm(weight.float()).bfloat16(), None, None, None
 
 
 class _SortedGates(torch.autograd.Function):
@@ -218,7 +219,7 @@ class ExpertTape:
         x = _Release.apply(normalized, self)
         flat = x.view(-1, HIDDEN)
         offsets, indices, inverse = self.routes
-        selected = _GateEdge.apply(flat, layer.gate.weight, self)
+        selected = SelectedGate.apply(flat, layer.gate.weight, self.selected, self.ids)
         gates = layer._renormalize_topk_weights(selected) * layer.routed_scaling_factor
         weights = _SortedGates.apply(gates, self)
         project = layer._grouped_ffn_from_routes(flat, flat.dtype)
