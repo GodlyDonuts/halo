@@ -281,6 +281,14 @@ BF16 gradients only when scaling is required or the norm is NaN. The host
 never reads back the norm to make this decision. Optimizers with deferred
 scaling retain their own existing path.
 
+Setting `HALO_NEMOTRON_QAT_FOLD_NORM=1` with guarded clipping replaces the
+local per-tensor norms with one FP32 sum of squares. The norm and scaling
+kernels share a table of disjoint BF16 gradients for this optimizer update.
+The reduction order changes rounding. This option requires one rank and
+unsharded parameters. Profilist's [published gradient clipping](https://github.com/Profilist/halo/blob/7de522b22b4287a7b647b32f8402d21e4e1e95fa/halo/trainers/parallelism/grad_clipping.py)
+motivated the reduction. This implementation uses the Lightning table and
+supports only the local guarded path.
+
 On Hopper EP1 the Lightning QAT projection can keep the shared-memory ring
 running across adjacent 256-column panels. Set `HALO_NEMOTRON_QAT_PANELS`
 to four digits in the range 1–4 for W1 forward, W2 forward, W2 input
