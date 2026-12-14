@@ -45,10 +45,10 @@ def test_clip_is_warmed_through_prebuilt_qat_bank(monkeypatch):
     assert seen == [gpu]
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))
-
-
 def test_local_fold_requires_a_warmed_single_rank():
     with pytest.raises(RuntimeError, match="local norm folding"):
         local_clip_norm([torch.ones(17, dtype=torch.bfloat16)])
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))
