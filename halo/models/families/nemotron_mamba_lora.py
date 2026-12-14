@@ -83,7 +83,9 @@ class _RankVariant(LoraLinearForwardVariant):
         scale = layer.scaling[active_adapter]
         dropout = layer.lora_dropout[active_adapter]
         if attention and not _unobserved(a, b, dropout):
-            if enabled_attention_product(layer.get_base_layer().weight.shape):
+            # A hook on a no-grad checkpoint pass must see ordinary PEFT dropout.
+            # Only the differentiable replay needs the explicit frozen input edge.
+            if torch.is_grad_enabled() and enabled_attention_product(layer.get_base_layer().weight.shape):
                 raise RuntimeError("Frozen Q/O adjoints cannot bypass adapter hooks.")
             return result + b(a(dropout(x))) * scale
         device = result.device
