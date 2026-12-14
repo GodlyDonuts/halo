@@ -562,7 +562,7 @@ def graph_adapter(source, order, weight, offsets):
     width = 1856 if order is None else 2688
     if (
         device not in _graph_reservations
-        or rows not in (12288, 24576)
+        or rows not in (6144, 12288, 24576)
         or source.shape != (rows if order is None else rows // 6, width)
         or source.dtype != torch.bfloat16
         or weight.dtype != source.dtype

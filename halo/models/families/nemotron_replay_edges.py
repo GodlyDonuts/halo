@@ -9,10 +9,16 @@ from torch import nn
 
 from halo.env import env_flag
 from halo.kernels.lowp.mamba_fp8 import DENSE_DTYPE
-from halo.kernels.mamba_lora_residual import MambaLoraInputAdjoint, MambaLoraResidual, is_mamba_lora_input_adjoint_warm
+from halo.kernels.mamba_lora_residual import (
+    ATTENTION_MASK,
+    AttentionLoraInputAdjoint,
+    MambaLoraInputAdjoint,
+    MambaLoraResidual,
+    is_mamba_lora_input_adjoint_warm,
+)
 from halo.models.families.nemotron_attention_replay import LightningAttentionReplay
 from halo.models.families.nemotron_live_scan import install_live_scans
-from halo.models.families.nemotron_mamba_lora import _RankVariant
+from halo.models.families.nemotron_mamba_lora import _AttentionVariant, _RankVariant
 from halo.models.families.nemotron_projection_replay import (
     INPUT_COLUMNS,
     PROJECTION_SHAPES,
@@ -47,6 +53,13 @@ class _TerminalEdge(MambaLoraResidual):
         return base
 
 
+class _AttentionEdge(_TerminalEdge):
+    @staticmethod
+    def forward(ctx, base, hidden, adapter):
+        ctx.attention = True
+        return _TerminalEdge.forward(ctx, base, hidden, adapter)
+
+
 def _observed(module):
     return module._forward_hooks or module._forward_pre_hooks or module._backward_hooks or module._backward_pre_hooks
 
@@ -71,7 +84,15 @@ def _weights(layer, mamba, width=_IN, columns=_OUT):
         or not dropout.training
         or dropout.inplace
         or _observed(dropout)
-        or (type(layer.lora_variant.get(key)) is not _RankVariant if mamba else bool(layer.lora_variant))
+        or (
+            type(layer.lora_variant.get(key)) is not _RankVariant
+            if mamba
+            else (
+                type(layer.lora_variant.get(key)) is not _AttentionVariant
+                if ATTENTION_MASK
+                else bool(layer.lora_variant)
+            )
+        )
         or any(
             type(p) is not nn.Linear
             or p.bias is not None
@@ -187,6 +208,9 @@ def _bind(block, shape, record, attention):
         if mamba:
             base, latent = MambaLoraInputAdjoint.apply(flat.detach()[:, :_OUT], flat, frozen, a)
         else:
+            if ATTENTION_MASK:
+                base, latent = AttentionLoraInputAdjoint.apply(flat.detach()[:, :_OUT], flat, frozen, a)
+                return _AttentionEdge.apply(base, latent, b).view(*shape, _OUT)
             # Vanilla PEFT uses the original 3D dropout and its autograd edge.
             key = layer.active_adapters[0]
             base = _FrozenEdge.apply(flat, frozen)

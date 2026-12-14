@@ -41,7 +41,9 @@ def _stats(logits, maxima, sums, positions, tile: tl.constexpr):
 
 
 @triton.jit
-def _normalize(logits, labels, maxima, sums, positions, stats, factors, loss, accuracy, blocks: tl.constexpr):
+def _normalize(
+    logits, labels, maxima, sums, positions, stats, factors, loss, accuracy, blocks: tl.constexpr, split: tl.constexpr
+):
     # Parallel partial sums keep enough independent blocks to saturate Hopper at 1K.
     row = tl.program_id(0)
     idx = row * blocks + tl.arange(0, blocks)
@@ -61,11 +63,15 @@ def _normalize(logits, labels, maxima, sums, positions, stats, factors, loss, ac
     tl.store(stats + 2 * row + 1, tl.where(valid, 1.0 / norm, 0.0))
     # For softmax minus a one-hot row the largest magnitude is 1-p(target).
     amplitude = tl.maximum(1.0 - tl.exp(target - high) / norm, 1.1920928955078125e-7)
+    if split:
+        # Every remaining entry is bounded both by the maximum probability and
+        # by the total mass off the target. Tighten the scale for diffuse rows.
+        amplitude = tl.minimum(amplitude, 1.0 / norm)
     tl.store(factors + row, tl.where(valid, amplitude * (1.0 / 448.0), 1.0))
 
 
 @triton.jit
-def _gradient(logits, labels, stats, factors, grad, tile: tl.constexpr):
+def _gradient(logits, labels, stats, factors, grad, tile: tl.constexpr, split: tl.constexpr):
     pid = tl.program_id(0)
     start = pid * tile
     index = start + tl.arange(0, tile)
@@ -75,8 +81,30 @@ def _gradient(logits, labels, stats, factors, grad, tile: tl.constexpr):
     inv = tl.load(stats + 2 * row + 1)
     scale = tl.load(factors + row)
     scores = tl.load(logits + index).to(tl.float32)
-    g = tl.exp(scores - high) * inv - ((index % 131072) == y).to(tl.float32)
+    hit = (index % 131072) == y
+    if split:
+        # Clip only roundoff in the bound when the label probability is near one.
+        g = tl.where(hit, 0.0, tl.minimum(tl.exp(scores - high) * inv, 448.0 * scale))
+    else:
+        g = tl.exp(scores - high) * inv - hit.to(tl.float32)
     tl.store(grad + index, (g * (1.0 / scale)).to(tl.float8e4nv, fp_downcast_rounding="rtne"))
+
+
+@triton.jit
+def _label_adjoint(dx, labels, stats, score, weight, block: tl.constexpr):
+    row = tl.program_id(0)
+    y = tl.load(labels + row)
+    valid = y != -100
+    target = tl.where(valid, y, 0)
+    label = tl.load(score + row * 131072 + target).to(tl.float32)
+    high = tl.load(stats + 2 * row)
+    inv = tl.load(stats + 2 * row + 1)
+    residual = tl.where(valid, tl.exp(label - high) * inv - 1.0, 0.0)
+    col = tl.arange(0, block)
+    out = dx + row * 2688 + col
+    original = tl.load(out, col < 2688, 0).to(tl.float32)
+    w = tl.load(weight + target * 2688 + col, col < 2688, 0).to(tl.float32)
+    tl.store(out, original + w * residual, col < 2688)
 
 
 def _product(rows, scales, bank, factors):
@@ -103,9 +131,14 @@ def _block(x, targets, weight, plan, work, loss, correct):
     maxima, sums, positions, stats, factors, grad = work
     n = _VOCAB // _TILE
     _stats[(m * n,)](score, maxima, sums, positions, _TILE, num_warps=8)
-    _normalize[(m,)](score, targets, maxima, sums, positions, stats, factors, loss, correct, n, num_warps=1)
-    _gradient[(m * n,)](score, targets, stats, factors, grad, _TILE, num_warps=8)
-    return _product(grad[:m], factors[:m], *plan.reverse)
+    _normalize[(m,)](
+        score, targets, maxima, sums, positions, stats, factors, loss, correct, n, plan.split, num_warps=1
+    )
+    _gradient[(m * n,)](score, targets, stats, factors, grad, _TILE, plan.split, num_warps=8)
+    dx = _product(grad[:m], factors[:m], *plan.reverse)
+    if plan.split:
+        _label_adjoint[(m,)](dx, targets, stats, score, weight, 4096, num_warps=4)
+    return dx
 
 
 class _FrozenScore(torch.autograd.Function):
@@ -148,7 +181,7 @@ class _FrozenScore(torch.autograd.Function):
 class _Head:
     def __init__(self, weight, mode):
         if (
-            mode not in (1, 2)
+            mode not in (1, 2, 3, 4)
             or weight.shape != (_VOCAB, _WIDTH)
             or weight.dtype != torch.bfloat16
             or weight.requires_grad
@@ -160,7 +193,8 @@ class _Head:
         self.version = weight._version
         self.ptr = weight.data_ptr()
         self.forward = None
-        if mode == 2:
+        self.split = mode >= 3
+        if mode in (2, 4):
             codes, scales = encode(weight, True)
             self.forward = codes, scales.t()
         distance = weight.abs().amax(dim=0).float().clamp_min_(1e-30).mul_(1 / 448.0)

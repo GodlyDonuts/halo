@@ -301,7 +301,7 @@ def routed_up_b_adjoint(dy, adapter, hidden, offsets, *, dropped=None):
     wide = use_wide_routed_b_adjoint(dy)
     short = use_short_routed_adjoint(dy)
     if QAT_GRAPH_A:
-        if not short or dropped is not None or dy.size(0) not in (12288, 24576):
+        if not short or dropped is not None or dy.size(0) not in (6144, 12288, 24576):
             raise ValueError("Graph adapters require a packed mask on the retained short route.")
     elif short:
         if (

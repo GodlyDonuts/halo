@@ -698,7 +698,6 @@ def configure_nemotron_wide_routed_up(model: nn.Module, sequence_tokens: int, ba
         raise ValueError("Wide dX retention requires E4M3-only dense storage and checkpointed expert dropout.")
     if QAT_GRAPH_A and not (
         short
-        and sequence_tokens in (2048, 4096)
         and FP8_MAMBA == 3
         and not (_RETAIN_ROUTED_UP or _PINNED_ROUTED_DOWN or PACKED_ROUTED_DROPOUT or _FUSED_ROUTED_OUTPUT_GRAD)
         and _TMA_GROUPED_LORA
@@ -708,7 +707,7 @@ def configure_nemotron_wide_routed_up(model: nn.Module, sequence_tokens: int, ba
         and env_flag("HALO_NEMOTRON_RESIDENT_MAMBA")
     ):
         raise ValueError(
-            "Graphed adapter A requires fully retained single-rank 2K or 4K Lightning with both TMA adjoints."
+            "Graphed adapter A requires fully retained single-rank 1K, 2K or 4K Lightning with both TMA adjoints."
         )
     if QAT_FP8 and (short or FP8_MAMBA == 3):
         layers = tuple(layer for layer in model.modules() if isinstance(layer, EPNemotronHMoELayer))

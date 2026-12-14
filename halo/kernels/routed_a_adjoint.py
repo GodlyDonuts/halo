@@ -126,7 +126,7 @@ def direct_a_gradient(source, ordered, mask, grad, offsets, *, schedule=None):
                 or schedule.data_ptr() % 16
             )
         )
-        or rows not in ((12288, 24576) if QAT_GRAPH_A else (24576, 49152, 98304, 104448, 110592, 196608))
+        or rows not in ((6144, 12288, 24576) if QAT_GRAPH_A else (24576, 49152, 98304, 104448, 110592, 196608))
         or grad.shape != (rows, 32)
         or grad.dtype != torch.bfloat16
         or source.shape != (rows // 6 if ordered is not None else rows, width)
