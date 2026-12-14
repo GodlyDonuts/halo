@@ -183,6 +183,7 @@ Read from the environment (not the YAML); set in the launch command / `.env`. To
 | `HALO_NEMOTRON_QAT_RANK_ALPHA` | off | Scale both rank-32 Mamba LoRA B gradients in the matrix products during Lightning QAT. Requires mode 3 and ordinary routed rank scaling. |
 | `HALO_NEMOTRON_QAT_FOLD_NORM` | 0 | Compute one FP32 sum of squares over the local Lightning gradient list and reuse its pointer table for clipping. Requires guarded clipping, unsharded BF16 parameters and one rank. |
 | `HALO_NEMOTRON_QAT_GUARDED_CLIP` | 0 | Scale disjoint BF16 Lightning QAT gradients together on one Hopper. A unit coefficient skips the gradient traffic. |
+| `HALO_NEMOTRON_QAT_GATE_VIEW` | 0 | Write Lightning’s BF16 gate derivative into the first 4,096 lanes of the 10,304-wide projection gradient. Requires the QAT split convolution and fused scan norm. |
 | `HALO_NEMOTRON_QAT_SPLIT_CONV` | 0 | Experimental Lightning QAT on one Hopper GPU. Form the input projection gradient directly from a frozen four-tap BF16 convolution, the scan gradients, gate and time step. Full unpadded training rows only. |
 | `HALO_NEMOTRON_QAT_PANELS` | 0 | Group adjacent 256-column Lightning FP8 tiles on one Hopper CTA. Four digits (1–4) select W1 forward, W2 forward, W2 input backward and W1 input backward. Inline-transposed dX requires 1. |
 | `HALO_NEMOTRON_QAT_STATIC_STEP` | 0 | Scope fixed module, parameter and router traversals to one EP1 Lightning QAT SFT call on Hopper. |

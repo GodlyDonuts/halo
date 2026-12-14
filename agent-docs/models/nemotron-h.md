@@ -298,6 +298,13 @@ Grouping shares the LoRA latent and prefetches the next panel during the
 current epilogue. It preserves the K order, masks and BF16 merge. Larger
 groups use extra shared memory and reduce the number of parallel CTAs.
 
+With the frozen QAT split convolution and scan norm, `HALO_NEMOTRON_QAT_GATE_VIEW=1` lets gated RMSNorm
+reserve the projection gradient and write the first 4,096 channels directly. The convolution adjoint
+fills only the remaining 6,208 channels. The buffer lives longer and must reach the split unchanged.
+A copied or accumulated gate gradient raises an error. This adapts the projection-stride gate idea from
+[Profilist](https://github.com/Profilist/halo/commit/7de522b22b4287a7b647b32f8402d21e4e1e95fa) to the Hopper
+split-convolution backward.
+
 The experimental `HALO_NEMOTRON_QAT_SPLIT_CONV=1` path keeps both adapter projections, the native four-tap convolution forward and the existing scan and norm. The input-only convolution derivative reads the three scan gradients separately and writes directly to the middle of the full projection gradient. Gate and time-step gradients fill the other columns. This removes both concatenations and skips weight and bias gradients for the frozen convolution. It requires the single-Hopper BF16-adjoint QAT path, SiLU and full unpadded training rows. It refuses a trainable convolution, masked or segmented input, and a missing warmup. GPU agreement with the installed CUDA math must be checked before using this experimental path.
 
 The packed gradient epilogue reads a mask word per row fragment. It decodes
