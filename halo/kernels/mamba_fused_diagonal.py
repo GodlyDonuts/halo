@@ -139,7 +139,7 @@ def _fused_diagonal_kernel(
 
 class _MambaFusedDiagonal(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, b, c, decay, values, bf16_dot, packed_basis, prepared, prefix):
+    def forward(ctx, b, c, decay, values, bf16_dot, packed_basis, prepared, prefix, inputs=None):
         output_edge = values
         if prepared is not None:
             values = prepared.transpose(2, 3)
@@ -147,7 +147,11 @@ class _MambaFusedDiagonal(torch.autograd.Function):
             b, c = (operand.transpose(2, 3) for operand in packed_basis)
         ctx.bf16_dot = bf16_dot
         ctx.prefix = prefix
-        ctx.save_for_backward(b, c, decay, values)
+        if inputs is None:
+            ctx.save_for_backward(b, c, decay, values)
+        else:
+            h, dt, _ = inputs
+            ctx.save_for_backward(b, c, decay, h.unflatten(1, (-1, 128)), dt)
         batch, chunks, chunk, heads, width = values.shape
         groups, state = b.shape[-2:]
         reuse_query = bf16_dot and (groups, state, heads, width, chunk) == (8, 128, 64, 64, 128)
@@ -207,9 +211,9 @@ class _JoinedDiagonal(_MambaFusedDiagonal):
     """Make the diagonal the owner of both convolution basis gradients."""
 
     @staticmethod
-    def forward(ctx, b, c, decay, values, bf16_dot, packed_basis, prepared, prefix):
+    def forward(ctx, b, c, decay, values, bf16_dot, packed_basis, prepared, prefix, inputs=None):
         ctx.set_materialize_grads(False)
-        out = _MambaFusedDiagonal.forward(ctx, b, c, decay, values, bf16_dot, packed_basis, prepared, prefix)
+        out = _MambaFusedDiagonal.forward(ctx, b, c, decay, values, bf16_dot, packed_basis, prepared, prefix, inputs)
         # Summary and off projection read only the packed tensors. These
         # scalar views carry their FP32 adjoints into this backward.
         return out, decay.new_empty(()).expand_as(b), decay.new_empty(()).expand_as(c)
@@ -228,8 +232,9 @@ class _JoinedDiagonal(_MambaFusedDiagonal):
                 None,
                 None,
                 None,
+                None,
             )
-        b, c, rates, values = ctx.saved_tensors
+        b, c, rates, values, *step = ctx.saved_tensors
 
         def packed(value):
             if value is None:
@@ -238,8 +243,16 @@ class _JoinedDiagonal(_MambaFusedDiagonal):
 
         return (
             *mamba_diagonal_adjoint(
-                b, c, rates, values, grad, state_basis=(packed(db), packed(dc)), prefix=ctx.prefix
+                b,
+                c,
+                rates,
+                values,
+                grad,
+                state_basis=(packed(db), packed(dc)),
+                prefix=ctx.prefix,
+                step=step[0] if step else None,
             ),
+            None,
             None,
             None,
             None,
@@ -258,6 +271,7 @@ def mamba_fused_diagonal(
     prepared: torch.Tensor | None = None,
     basis_inputs: tuple[torch.Tensor, torch.Tensor] | None = None,
     prefix: bool = False,
+    inputs: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
 ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Contract within chunks with BF16-origin B/C, returning their gradients in FP32.
 
@@ -316,6 +330,8 @@ def mamba_fused_diagonal(
             raise ValueError("Expected two shared Lightning bases with FP32 gradient edges.")
     elif not all(tensor.is_contiguous() for tensor in (b, c, values)):
         raise ValueError("Fused Mamba diagonal requires contiguous B, C, and scan values.")
+    if inputs is not None and (basis_inputs is None or not prefix or values.dtype != torch.bfloat16):
+        raise ValueError("Inline diagonal sources require a compact Lightning prefix and joined basis gradients.")
     if basis_inputs is not None:
         if (
             prepared is None
@@ -323,5 +339,5 @@ def mamba_fused_diagonal(
             or any(t.shape != b.shape or t.dtype != torch.bfloat16 or t.device != b.device for t in basis_inputs)
         ):
             raise ValueError("Joined gradients require prepared BF16 convolution bases.")
-        return _JoinedDiagonal.apply(*basis_inputs, decay, values, bf16_dot, packed_basis, prepared, prefix)
+        return _JoinedDiagonal.apply(*basis_inputs, decay, values, bf16_dot, packed_basis, prepared, prefix, inputs)
     return _MambaFusedDiagonal.apply(b, c, decay, values, bf16_dot, packed_basis, prepared, prefix)

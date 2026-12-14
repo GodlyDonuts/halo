@@ -11,6 +11,7 @@ from torch.utils.checkpoint import checkpoint
 
 from halo.kernels import nemotron_fp8
 from halo.kernels import nemotron_grouped_lora as grouped
+from halo.kernels import routed_gather_dropout as packet_module
 from halo.kernels import routed_up_projection as routed_up_module
 from halo.kernels.moe_permute import MoEGatherPermute, MoEWeightedUnpermute
 from halo.kernels.moe_route_sort import sort_routing_by_expert
@@ -451,10 +452,48 @@ def _check_expert_mask_words(device):
         assert torch.equal(out.view(torch.int16), expected.view(torch.int16))
 
 
+def _check_paired_dropout(device):
+    threads = packet_module._native_threads(device)
+    counts = torch.tensor([0, 1, 31, 32, 63, 64, 65, 127, 128, 129] * 12 + [0] * 8, dtype=torch.int32, device=device)
+    rows = 12288
+    counts[-1] = rows - counts.sum()
+    offsets = counts.cumsum(0, dtype=torch.int32)
+    shifts = torch.arange(8, device=device, dtype=torch.uint8)
+    seed, offset = 0xD1231234AAAABBBB, (1 << 34) - 8
+    with torch.random.fork_rng(devices=[device]):
+        generator = torch.cuda.default_generators[device.index]
+        for width in (1856, 2688):
+            up = width == 2688
+            order = torch.randperm(rows, device=device) // 6 if up else None
+            source = torch.randn((rows // 6 if up else rows, width), dtype=torch.bfloat16, device=device)
+            w = torch.randn((128, width, 32), dtype=source.dtype, device=device)
+            clean = source.new_empty((rows, width)) if up else None
+            generator.manual_seed(seed)
+            generator.set_offset(offset)
+            reference = source[order] if up else source.relu().square()
+            _, mask = torch.ops.aten.native_dropout.default(reference, 0.05, True)
+            bits = (mask.view(rows, -1, 8).byte() << shifts).sum(-1).byte()
+            before = torch.cuda.get_rng_state(device)
+            result = []
+            for wide in (False, True):
+                got = torch.full_like(bits, 255 if wide else 0)
+                with patch.object(packet_module, "_WIDE_PACKET", wide), patch.object(packet_module, "JOINED_ROWS", 1):
+                    result.append(
+                        packet_module._launch_cold_a(source, order, clean, w, offsets, threads, seed, offset, got)
+                    )
+                assert torch.equal(bits, got)
+                if up:
+                    assert torch.equal(clean.view(torch.int16), reference.view(torch.int16))
+            assert torch.equal(result[0].view(torch.int16), result[1].view(torch.int16))
+            assert torch.equal(before, torch.cuda.get_rng_state(device))
+
+
 @gpu_test_main(exact_world_size=1, prefix="routed_up_projection")
 def run(ctx):
     checks: dict[str, bool] = {}
     if torch.cuda.get_device_capability(ctx.device) == (9, 0):
+        if torch.cuda.get_device_name(ctx.device) == "NVIDIA H100 80GB HBM3" and torch.cuda.device_count() == 1:
+            record_check(checks, "paired_dropout", lambda: _check_paired_dropout(ctx.device))
         record_check(checks, "packed_mask_words", lambda: _check_expert_mask_words(ctx.device))
         record_check(checks, "input_adjoint_tiles", lambda: _check_input_tiles(ctx.device))
         record_check(checks, "dropout_merge_and_unpermute", lambda: _check_dropout_gradient(ctx.device))

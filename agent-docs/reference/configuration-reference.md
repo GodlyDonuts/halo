@@ -177,15 +177,20 @@ Read from the environment (not the YAML); set in the launch command / `.env`. To
 | `HALO_NEMOTRON_FP8_MAMBA` | 0 | Extend native Lightning QAT to the frozen Mamba input (1), output (2), or both (3) projection families with BF16 LoRA. Mode 3 also prepares the frozen shared expert products for Lightning EP1 training. |
 | `HALO_NEMOTRON_QAT_PREFIX_SCAN` | off | Share Mamba’s state prefix with the packed diagonal and reduce the gradient by rows and columns on one Hopper. |
 | `HALO_NEMOTRON_QAT_COMPACT_SCAN` | off | Reuse BF16 packed history and exchange BF16 scan tiles and adjoints in the single-rank Lightning QAT prefix path. |
+| `HALO_NEMOTRON_QAT_TURN_DX` | off | Compute the compact Lightning Mamba value gradient with features along the 64-row Hopper matrix tile. |
+| `HALO_NEMOTRON_QAT_SCAN_INPUTS` | off | Form both scaled Lightning scan operands inside the backward products on the single-Hopper compact QAT path. |
 | `HALO_NEMOTRON_QAT_SHARED_DY` | off | Quantize the W2 output gradient once per token and apply each positive gate after the frozen contraction. Requires QAT ReLU² replay. |
 | `HALO_NEMOTRON_QAT_RANK_ALPHA` | off | Scale both rank-32 Mamba LoRA B gradients in the matrix products during Lightning QAT. Requires mode 3 and ordinary routed rank scaling. |
 | `HALO_NEMOTRON_QAT_GUARDED_CLIP` | 0 | Scale disjoint BF16 Lightning QAT gradients together on one Hopper. A unit coefficient skips the gradient traffic. |
+| `HALO_NEMOTRON_QAT_SPLIT_CONV` | 0 | Experimental Lightning QAT on one Hopper GPU. Form the input projection gradient directly from a frozen four-tap BF16 convolution, the scan gradients, gate and time step. Full unpadded training rows only. |
 | `HALO_NEMOTRON_QAT_PANELS` | 0 | Group adjacent 256-column Lightning FP8 tiles on one Hopper CTA. Four digits (1–4) select W1 forward, W2 forward, W2 input backward and W1 input backward. Inline-transposed dX requires 1. |
 | `HALO_NEMOTRON_QAT_STATIC_STEP` | 0 | Scope fixed module, parameter and router traversals to one EP1 Lightning QAT SFT call on Hopper. |
 | `HALO_NEMOTRON_QAT_JOINED_ROWS` | 0 | Join the W2 E4M3 encoding with W1 retention (1), the W1 input-adjoint encoding with the gate gradient (2), or both (3). Requires resident expert tape and frozen Lightning QAT. |
 | `HALO_NEMOTRON_QAT_LIVE_SCAN` | off | Rebuild packed Mamba inputs from existing convolution slices and copy each retained input projection once to host memory during single-Hopper Lightning LoRA. |
 | `HALO_NEMOTRON_QAT_GRAPH_A` | off | Fuse LoRA A with native graph dropout for fully retained 2K and 4K Lightning rows. Requires E4M3 QAT, both TMA input adjoints and the short B schedule. |
 | `HALO_NEMOTRON_QAT_DENSE_STORAGE` | off | Use only E4M3 storage for the frozen Mamba and shared expert products of Lightning QAT. Requires mode 3 and adapter-only training. |
+| `HALO_NEMOTRON_QAT_DENSE_MASK` | off | Pack eight native dropout decisions per byte for Lightning's two dense Mamba rank-32 adapters on one H100 SXM. |
+| `HALO_NEMOTRON_QAT_WIDE_PACKET` | off | Use both halves of each Philox multiply and process BF16 pairs in Lightning LoRA A on one H100 SXM. |
 | `HALO_NEMOTRON_QAT_DX_PAIRS` | 0 | Keep both backward banks for this many initial Lightning expert layers and stream the remaining layers in reverse. Requires E4M3-only dense storage and the packed eager replay path. |
 | `HALO_NEMOTRON_QAT_RELU2_GATE` | off | Reconstruct selected gate gradients from the ReLU² adjoint on Lightning QAT, freeing expert output storage. |
 | `HALO_NEMOTRON_QAT_SPARSE_ROUTER` | off | Apply only six selected rows of the frozen router during Lightning expert tape backward. |

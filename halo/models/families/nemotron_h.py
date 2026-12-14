@@ -46,8 +46,9 @@ from halo.kernels.mamba_scan_norm import (
     mamba_scan_norm_supported,
     warm_mamba_scan_gated_norm,
 )
+from halo.kernels.mamba_split_conv import projected_conv, warm_projected_conv
 from halo.kernels.mamba_state_projections import mamba_off_projection, mamba_state_summary, share_mamba_basis
-from halo.kernels.mamba_stream import mamba_stream_state, warm_stream_state
+from halo.kernels.mamba_stream import mamba_stream_state, scan_inputs, warm_stream_state
 from halo.kernels.moe_permute import warm_permute_kernels
 from halo.kernels.moe_route_sort import warm_route_sort_kernels
 from halo.kernels.nemotron_grouped_lora import NEMOTRON_LIGHTNING_UP_SHAPE, warm_nemotron_grouped_lora
@@ -83,6 +84,7 @@ _MAMBA_EXTENDED_SCAN_NORM_ENV = "HALO_NEMOTRON_MAMBA_EXTENDED_SCAN_NORM"
 _MAMBA_BF16_OFF_ADJOINT_ENV = "HALO_NEMOTRON_MAMBA_BF16_OFF_ADJOINT"
 _MAMBA_SUMMARY_ADJOINT_ENV = "HALO_NEMOTRON_MAMBA_BF16_SUMMARY_ADJOINT"
 _MAMBA_CARRY_PACK_ENV = "HALO_NEMOTRON_MAMBA_DUAL_CARRY_PACK"
+_MAMBA_SPLIT_CONV_ENV = "HALO_NEMOTRON_QAT_SPLIT_CONV"
 _MAMBA_DTYPES = (torch.bfloat16, torch.float32)
 
 _warmed_mamba_scans: set[tuple[torch.device, int, int, int, int, int, torch.dtype | None, bool, bool, bool]] = set()
@@ -307,7 +309,7 @@ def _grouped_chunk_scan(
     ):
         raise ValueError("Compact Mamba requires the packed single-rank QAT scan and both BF16 adjoints.")
     basis_inputs = None
-    prepared = summary_values = None
+    prepared = summary_values = sources = None
     packed_b = packed_c = packed_basis = None
     if use_state_relay:
         A = (A.float() * dt).unflatten(1, (-1, chunk_size)).permute(0, 3, 1, 2)
@@ -322,13 +324,14 @@ def _grouped_chunk_scan(
             if torch.is_grad_enabled():
                 basis_inputs = (B.unflatten(1, (-1, chunk_size)), C.unflatten(1, (-1, chunk_size)))
             live_scan = norm_scope.live_scan if norm_scope is not None else None
+            sources = scan_inputs(hidden_states, dt, decay)
             if live_scan is not None:
                 operands = (hidden_states, B, C, dt, decay)
             (scaled_hidden, hidden_adjoint, state_adjoint, B, C, prepared, summary_values, packed_b, packed_c) = (
                 prepare_mamba_scan(hidden_states, dt, decay, D, B, C, compact=compact)
             )
             if live_scan is not None:
-                live_scan.prepare(operands, prepared, summary_values, packed_c)
+                live_scan.prepare(operands, prepared, summary_values, packed_c, inline=sources is not None)
             _record_packed_scan(hidden_states.device, batch, length)
         else:
             scaled_hidden, hidden_adjoint, state_adjoint = scale_mamba_state_relay(hidden_states, dt, decay, D)
@@ -383,6 +386,7 @@ def _grouped_chunk_scan(
             prepared=prepared,
             basis_inputs=basis_inputs,
             prefix=prefix,
+            inputs=sources,
         )
         if basis_inputs is not None:
             y_diag, B, C = diagonal
@@ -423,7 +427,7 @@ def _grouped_chunk_scan(
         if prepared is None or packed_basis is None:
             raise RuntimeError("The ordered Lightning scan requires all four packed inputs.")
         raw_off, off_adjoint = mamba_stream_state(
-            B, C, state_adjoint, A_cumsum[..., -1], summary_values, packed_b, packed_c, compact=compact
+            B, C, state_adjoint, A_cumsum[..., -1], summary_values, packed_b, packed_c, compact=compact, inputs=sources
         )
         if norm_scope.live_scan is not None:
             norm_scope.live_scan.finish_scan()
@@ -766,6 +770,7 @@ def _warm_four_operands(device: torch.device, residual_dtype: torch.dtype, *, co
         prefix = env_flag("HALO_NEMOTRON_QAT_PREFIX_SCAN")
         rate = dt.unflatten(1, (2, 128)).permute(0, 3, 1, 2)
         basis_inputs = tuple(t.unflatten(1, (2, 128)).unflatten(-1, (8, 128)) for t in (b, c))
+        sources = scan_inputs(hidden, dt, decay)
         x, residual, state, b, c, diag, summary, bp, cp = prepare_mamba_scan(
             hidden, dt, decay, scale, b.unflatten(-1, (8, 128)), c.unflatten(-1, (8, 128)), compact=compact
         )
@@ -780,6 +785,7 @@ def _warm_four_operands(device: torch.device, residual_dtype: torch.dtype, *, co
             prepared=diag,
             basis_inputs=basis_inputs,
             prefix=prefix,
+            inputs=sources,
         )
         # The state relay accepts a zero-stride FP32 edge even for a compact diagonal.
         state_input = dt.new_empty(()).expand_as(x) if compact else x
@@ -869,6 +875,10 @@ def _warm_mamba_kernels(model: nn.Module) -> None:
         if not _is_hopper(device):
             continue
         with torch.cuda.device(device):
+            if env_flag(_MAMBA_SPLIT_CONV_ENV):
+                if get_global_world_size() != 1 or not env_flag("HALO_NEMOTRON_QAT_FP8"):
+                    raise RuntimeError("The frozen split adjoint is restricted to one Lightning QAT rank.")
+                warm_projected_conv(device)
             layout = _ScanLayout(
                 mixer.num_heads,
                 mixer.head_dim,
@@ -934,6 +944,41 @@ def _patch_mamba_norm() -> None:
     patch_layer_forward(norm_cls, forward)
 
 
+def _training_mixer(mixer, hidden_states, attention_mask, kwargs):
+    """Use the existing mixer projections, scan, norm and adapters for a full training row."""
+    if (
+        attention_mask is not None
+        or kwargs.get("seq_idx") is not None
+        or not env_flag("HALO_NEMOTRON_QAT_FP8")
+        or not env_flag(_MAMBA_BF16_OFF_ADJOINT_ENV)
+        or mixer.activation not in ("silu", "swish")
+        or (mixer.num_heads, mixer.head_dim, mixer.n_groups, mixer.ssm_state_size, mixer.chunk_size)
+        != (64, 64, 8, 128, 128)
+    ):
+        raise RuntimeError("The frozen split convolution needs full, unpadded Lightning training rows.")
+    projected = mixer.in_proj(hidden_states)
+    gate, hidden, b, c, dt = projected_conv(
+        projected, mixer.conv1d.weight.squeeze(1), mixer.conv1d.bias, nemotron_modeling.causal_conv1d_fn
+    )
+    scan = nemotron_modeling.mamba2_chunk_scan(
+        hidden.unflatten(-1, (64, 64)),
+        dt,
+        -torch.exp(mixer.A_log.float()),
+        b.unflatten(-1, (8, 128)),
+        c.unflatten(-1, (8, 128)),
+        chunk_size=mixer.chunk_size,
+        D=mixer.D,
+        z=None,
+        return_final_states=False,
+        dt_bias=mixer.dt_bias,
+        dt_softplus=True,
+        initial_states=None,
+        dt_limit=mixer.time_step_limit,
+        **kwargs,
+    )
+    return mixer.out_proj(mixer.norm(scan.flatten(2), gate).to(hidden_states.dtype))
+
+
 def _patch_mamba_mixer() -> None:
     mixer_cls = nemotron_modeling.NemotronHMamba2Mixer
     original_init, original_forward = mixer_cls.__init__, mixer_cls.forward
@@ -970,7 +1015,7 @@ def _patch_mamba_mixer() -> None:
             or torch.is_inference_mode_enabled()
             or torch.is_autocast_enabled("cuda")
         ):
-            if hidden_states.device in _warmed_single_scans:
+            if hidden_states.device in _warmed_single_scans or env_flag(_MAMBA_SPLIT_CONV_ENV):
                 raise RuntimeError("Single-document Lightning warmup requires the fused training mixer.")
             return original_forward(self, hidden_states, cache, attention_mask, **kwargs)
         scope = _MambaNormScope(self.norm, bf16_off_adjoint=env_flag(_MAMBA_BF16_OFF_ADJOINT_ENV))
@@ -982,7 +1027,10 @@ def _patch_mamba_mixer() -> None:
         token = _mamba_norm_scope.set(scope)
         try:
             with scope.live_scan.capture() if scope.live_scan is not None else nullcontext():
-                output = original_forward(self, hidden_states, cache, attention_mask, **kwargs)
+                if env_flag(_MAMBA_SPLIT_CONV_ENV):
+                    output = _training_mixer(self, hidden_states, attention_mask, kwargs)
+                else:
+                    output = original_forward(self, hidden_states, cache, attention_mask, **kwargs)
         finally:
             _mamba_norm_scope.reset(token)
         if scope.pending is not None:

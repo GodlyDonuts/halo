@@ -38,13 +38,17 @@ class LiveScan:
         self.counter = 0
         self.closed = False
         self.acquired = False
+        self.inline = False
+        self.basis_saves = 0
 
-    def prepare(self, inputs, diag, summary, c):
+    def prepare(self, inputs, diag, summary, c, *, inline=False):
         # The original convolution output, time step and decay are already needed by
         # _MambaScalingWithStateRelay. Detach the three convolution views, without copies.
-        if self.inputs is not None or self.closed:
+        if self.inputs is not None or self.inline or self.closed:
             raise RuntimeError("Unexpected duplicate Lightning scan operands.")
-        self.inputs = tuple(_keep(t) for t in inputs)
+        self.inline = inline
+        if not inline:
+            self.inputs = tuple(_keep(t) for t in inputs)
         self.owners = {t.data_ptr(): i for i, t in ((0, diag), (1, summary), (3, c))}
         if len(self.owners) != 3:
             raise RuntimeError("Lightning scan operands unexpectedly share storage.")
@@ -52,7 +56,10 @@ class LiveScan:
     def finish_scan(self):
         # Both consumers save C. The diagonal reads dt*x, the state projection
         # reads dt*x*decay. B also feeds the scaling VJP and stays on device.
-        if sorted(entry[0] for entry in self.live.values() if entry[0] >= 0) != [0, 1, 3, 3]:
+        if self.inline:
+            if self.basis_saves != 2 or not self.owners:
+                raise RuntimeError("Both inline scan gradients must retain the same C basis.")
+        elif sorted(entry[0] for entry in self.live.values() if entry[0] >= 0) != [0, 1, 3, 3]:
             raise RuntimeError("Unexpected Lightning scan backward consumers.")
         self.owners.clear()
 
@@ -74,6 +81,11 @@ class LiveScan:
                 raise RuntimeError("More than one input projection in the Lightning mixer.")
         elif t.storage_offset() or storage.nbytes() != t.nbytes:
             raise RuntimeError("Unexpected subset of a packed Lightning scan operand.")
+        if self.inline and owner >= 0:
+            if owner != 3:
+                raise RuntimeError("An inline scan gradient retained its expanded input.")
+            self.basis_saves += 1
+            return _keep(t)
         self.counter += 1
         self.live[self.counter] = (owner, t.shape, t.stride(), t.storage_offset(), ref(t), t._version)
         return self.counter
@@ -110,7 +122,7 @@ class LiveScan:
         self.pool.begin(self.index)
         with saved_tensors_hooks(self.pack, self.unpack):
             yield
-        if self.projection is None or self.owners or self.inputs is None:
+        if self.projection is None or self.owners or (self.inputs is None and not self.inline):
             raise RuntimeError("Missing saved Lightning mixer projection or scan.")
         self.closed = True
 

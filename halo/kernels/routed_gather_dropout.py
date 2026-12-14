@@ -34,6 +34,13 @@ DIRECT_UP_A = env_flag("HALO_NEMOTRON_DIRECT_UP_A")
 DIRECT_DOWN_A = env_flag("HALO_NEMOTRON_DIRECT_DOWN_A")
 KEPT_PROBABILITY = struct.unpack("f", struct.pack("f", 0.95))[0]
 SCALE = struct.unpack("f", struct.pack("f", 1 / KEPT_PROBABILITY))[0]
+_WIDE_PACKET = env_flag("HALO_NEMOTRON_QAT_WIDE_PACKET")
+if _WIDE_PACKET and not (
+    env_flag("HALO_NEMOTRON_QAT_FP8")
+    and (env_flag("HALO_NEMOTRON_QAT_GRAPH_A") or (COLD_UP_A and COLD_DOWN_A and EXPERT_TAPE))
+):
+    raise ValueError("Paired Lightning dropout requires both QAT adapter projections and their mask tape.")
+
 _RANDOM_ARGUMENTS = ("seed_low", "seed_high", "offset_low", "offset_high")
 
 
@@ -312,7 +319,89 @@ def _packed_dropout(
         tl.store(bits + group, packed.to(tl.uint8), live)
 
 
+@triton.jit
+def _philox_product(seed, counter, lane):
+    # Philox4x32-10. Keep both halves of each unsigned wide multiply.
+    lo, hi = seed.to(tl.uint32), (seed >> 32).to(tl.uint32)
+    x, y = counter.to(tl.uint32), (counter >> 32).to(tl.uint32)
+    z, w = lane, tl.full(lane.shape, 0, tl.uint32)
+    for _ in tl.static_range(10):
+        a = x.to(tl.uint64) * 0xD2511F53
+        b = z.to(tl.uint64) * 0xCD9E8D57
+        x = (b >> 32).to(tl.uint32) ^ y ^ lo
+        z = (a >> 32).to(tl.uint32) ^ w ^ hi
+        y, w = b.to(tl.uint32), a.to(tl.uint32)
+        lo = tl.add(lo, 0x9E3779B9, sanitize_overflow=False)
+        hi = tl.add(hi, 0xBB67AE85, sanitize_overflow=False)
+    return x, y, z, w
+
+
+@triton.jit
+def _cutoff_keep(words):
+    # The midpoint 0xf3333280 rounds down when a word is cast to FP32.
+    # The following word rounds up to 0.95f after native uniform scaling.
+    return (words[0] < 0xF3333281, words[1] < 0xF3333281, words[2] < 0xF3333281, words[3] < 0xF3333281)
+
+
+@triton.jit
+def _square_pair(x):
+    return tl.inline_asm_elementwise(
+        """{
+            .reg .b32 a, zero;
+            mov.b32 zero, 0;
+            max.NaN.bf16x2 a, $1, zero;
+            mul.rn.bf16x2 $0, a, a;
+        }""",
+        constraints="=r,r",
+        args=[x],
+        dtype=tl.bfloat16,
+        is_pure=True,
+        pack=2,
+    )
+
+
+@triton.jit
+def _keep_pair(values, keep):
+    # The BF16 rounding of x + x * 27/512 matches x * float32(1/0.95f)
+    # for every finite BF16 input. Multiply first to preserve signed zeros.
+    return tl.inline_asm_elementwise(
+        """{
+            .reg .b32 masked, factor;
+            mov.b32 factor, 0x3d583d58;
+            mul.rn.bf16x2 masked, $1, $2;
+            fma.rn.bf16x2 $0, masked, factor, masked;
+        }""",
+        constraints="=r,r,r",
+        args=[values, keep.to(tl.float32).to(tl.bfloat16)],
+        dtype=tl.bfloat16,
+        is_pure=True,
+        pack=2,
+    )
+
+
 _COLD_RANDOM = (*_RANDOM_ARGUMENTS, "intragraph")
+
+
+@triton.jit
+def _philox_origin(seed_low, seed_high, offset_low, offset_high, intragraph):
+    seed = (seed_high.to(tl.uint32).to(tl.uint64) << 32) | seed_low.to(tl.uint32).to(tl.uint64)
+    offset = (offset_high.to(tl.uint32).to(tl.uint64) << 32) | offset_low.to(tl.uint32).to(tl.uint64)
+    if intragraph is not None:
+        # Reconstruct at::cuda::philox::unpack at execution time. Torch keeps
+        # offsets in 32-bit words and Philox consumes four words per packet.
+        seed = tl.load(seed.to(tl.pointer_type(tl.uint64)))
+        base = tl.load(offset.to(tl.pointer_type(tl.uint64)))
+        offset = (base + intragraph.to(tl.uint64)) >> 2
+    return seed, offset
+
+
+@triton.jit
+def _paired_keep(seed, offset, group, threads: tl.constexpr):
+    lane = (group % threads).to(tl.uint32)
+    draw = offset + 2 * (group // threads).to(tl.uint64)
+    low = _cutoff_keep(_philox_product(seed, draw, lane))
+    high = _cutoff_keep(_philox_product(seed, draw + 1, lane))
+    return low, high
 
 
 @triton.jit(do_not_specialize=_COLD_RANDOM, do_not_specialize_on_alignment=_COLD_RANDOM)
@@ -338,7 +427,11 @@ def _cold_a_kernel(
     experts: tl.constexpr,
     intragraph,
     activate: tl.constexpr = False,
+    paired: tl.constexpr = False,
 ):
+    if paired:
+        tl.static_assert(keep == 0.949999988079071 and scale == 1.0526316165924072)
+        tl.static_assert(archive is not None and width % bk == 0)
     pid = tl.program_id(0)
     if pid < tl.load(prefix + experts - 1):
         expert = tl.sum((tl.load(prefix + tl.arange(0, experts)) <= pid).to(tl.int32))
@@ -351,20 +444,15 @@ def _cold_a_kernel(
         else:
             token = tl.load(order + row, live, 0)
         rank = tl.arange(0, 32)
-        seed = (seed_high.to(tl.uint32).to(tl.uint64) << 32) | seed_low.to(tl.uint32).to(tl.uint64)
-        offset = (offset_high.to(tl.uint32).to(tl.uint64) << 32) | offset_low.to(tl.uint32).to(tl.uint64)
-        if intragraph is not None:
-            # Reconstruct at::cuda::philox::unpack at execution time. Torch keeps
-            # offsets in 32-bit words and Philox consumes four words per packet.
-            seed = tl.load(seed.to(tl.pointer_type(tl.uint64)))
-            base = tl.load(offset.to(tl.pointer_type(tl.uint64)))
-            offset = (base + intragraph.to(tl.uint64)) >> 2
+        seed, offset = _philox_origin(seed_low, seed_high, offset_low, offset_high, intragraph)
         acc = tl.zeros((bm, 32), tl.float32)
         for step in tl.range(width // bk):
             col = step * bk + tl.arange(0, bk)
             a = tl.load(weight + (expert * width + col[:, None]) * 32 + rank[None, :])
             values = tl.load(source + token[:, None] * width + col[None, :], live[:, None], 0)
-            if activate:
+            if activate and paired:
+                values = _square_pair(values)
+            elif activate:
                 pos = tl.where(values.to(tl.float32) <= 0, 0.0, values.to(tl.float32))
                 values = (pos * pos).to(tl.bfloat16)
             if clean is not None:
@@ -372,8 +460,11 @@ def _cold_a_kernel(
             # Native dropout numbers packets by the absolute routed row, including ragged expert starts.
             packet = step * (bk // 8) + tl.arange(0, bk // 8)
             group = tl.reshape(row[:, None] * (width // 8) + packet[None, :], (bm * bk // 8,))
-            words0, words1 = _dropout_word_packets(seed, group, threads, offset)
-            low, high = _packet_keep(words0, keep), _packet_keep(words1, keep)
+            if paired:
+                low, high = _paired_keep(seed, offset, group, threads)
+            else:
+                words0, words1 = _dropout_word_packets(seed, group, threads, offset)
+                low, high = _packet_keep(words0, keep), _packet_keep(words1, keep)
             if archive is not None:
                 saved = _pack_dropout_nibble(low) | (_pack_dropout_nibble(high) << 4)
                 tl.store(
@@ -383,13 +474,23 @@ def _cold_a_kernel(
                 )
             bits = _stack_dropout_packets(low, high, bm * bk // 8)
             active = tl.reshape(bits, (bm, bk))
-            x = ((values.to(tl.float32) * active.to(tl.float32)) * scale).to(tl.bfloat16)
+            if paired:
+                x = _keep_pair(values, active)
+            else:
+                x = ((values.to(tl.float32) * active.to(tl.float32)) * scale).to(tl.bfloat16)
             acc = tl.dot(x, a, acc=acc)
         tl.store(latent + row[:, None] * 32 + rank[None, :], acc.to(tl.bfloat16), live[:, None])
 
 
+@cache
+def _note_paired(device):
+    logger.info("Lightning used paired BF16 adapter dropout with full Philox products on %s.", device)
+
+
 def _launch_cold_a(source, order, clean, weight, offsets, threads, seed, offset, archive=None, *, intragraph=None):
     rows = source.size(0) if order is None else order.numel()
+    if _WIDE_PACKET and (archive is None or source.size(1) not in (1856, 2688) or threads != 132 * 2048):
+        raise ValueError("Paired Lightning dropout requires an H100 SXM and packed rank-32 mask storage.")
     result = source.new_empty((rows, 32))
     prefix = routed_row_tile_ends(offsets)
     packet = offset // 4 if intragraph is None else offset
@@ -411,14 +512,17 @@ def _launch_cold_a(source, order, clean, weight, offsets, threads, seed, offset,
         KEPT_PROBABILITY,
         SCALE,
         64,
-        32,
+        64 if _WIDE_PACKET else 32,
         128,
         intragraph,
         bool(JOINED_ROWS & 1 and order is None),
+        _WIDE_PACKET,
         enable_fp_fusion=False,
         num_warps=4,
         num_stages=3,
     )
+    if _WIDE_PACKET and rows > 64:
+        _note_paired(source.device)
     return result
 
 

@@ -10,6 +10,8 @@ from torch.autograd.function import once_differentiable
 from halo.env import env_flag
 from halo.kernels.lora_rank_scale import RANK_SCALE, double_rank_inputs, warm_rank_scale
 from halo.kernels.lowp.mamba_fp8 import FP8_MAMBA, mamba_input_gradient
+from halo.kernels.mamba_adapter_mask import dense_dropout, warm_dense_dropout
+from halo.kernels.routed_gather_dropout import _keep_pair
 
 MAMBA_LORA_RANK = 32
 MAMBA_LORA_SCALE = 2.0
@@ -26,6 +28,14 @@ _GEMM_ALPHA = env_flag("HALO_NEMOTRON_QAT_RANK_ALPHA")
 if _GEMM_ALPHA and (RANK_SCALE or FP8_MAMBA != 3 or not env_flag("HALO_NEMOTRON_QAT_FP8")):
     raise ValueError("Native rank alpha requires both Lightning QAT projections with ordinary routed adjoints.")
 _alpha_widths: set[int] = set()
+_DENSE_MASK = env_flag("HALO_NEMOTRON_QAT_DENSE_MASK")
+if _DENSE_MASK and (
+    FP8_MAMBA != 3
+    or not env_flag("HALO_NEMOTRON_QAT_FP8")
+    or not env_flag("HALO_NEMOTRON_MAMBA_LORA_INPUT_ADJOINT")
+    or not env_flag("HALO_NEMOTRON_MAMBA_RANK32_LORA")
+):
+    raise ValueError("Packed Mamba masks require both native QAT projections with rank-32 input gradients.")
 
 
 def _rank_gradients(hidden, adapter, dy):
@@ -151,6 +161,7 @@ def _rank_input_adjoint(
     WIDTH: tl.constexpr,
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
+    packed: tl.constexpr,
 ):
     row = tl.program_id(0) * BLOCK_M + tl.arange(0, BLOCK_M)
     column = tl.program_id(1) * BLOCK_N + tl.arange(0, BLOCK_N)
@@ -158,9 +169,14 @@ def _rank_input_adjoint(
     offset = row[:, None] * WIDTH + column[None, :]
     u = tl.load(latent + row[:, None] * 32 + rank[None, :])
     a = tl.load(weight + rank[:, None] * WIDTH + column[None, :])
-    dx = tl.dot(u, a).to(tl.bfloat16).to(tl.float32)
-    keep = tl.load(mask + offset).to(tl.float32)
-    adapter = ((keep * dx) * _DROPOUT_SCALE).to(tl.bfloat16)
+    dx = tl.dot(u, a).to(tl.bfloat16)
+    if packed:
+        bits = tl.load(mask + offset // 8)
+        keep = (bits.to(tl.uint32) >> (column[None, :] & 7)) & 1
+        adapter = _keep_pair(dx, keep)
+    else:
+        keep = tl.load(mask + offset).to(tl.float32)
+        adapter = ((keep * dx.to(tl.float32)) * _DROPOUT_SCALE).to(tl.bfloat16)
     frozen = tl.load(base + offset)
     tl.store(destination + offset, frozen.to(tl.float32) + adapter.to(tl.float32))
 
@@ -170,6 +186,14 @@ def _lora_input_adjoint(base, latent, weight, mask):
     # Only launch complete tiles. Both frozen widths are multiples of 128.
     if rows <= 0 or rows % _BLOCK_M or width not in (2688, 4096) or width % _BLOCK_N:
         raise ValueError("The Lightning adapter input adjoint requires complete 64 by 128 tiles.")
+    if _DENSE_MASK and (
+        mask.shape != (rows, width // 8)
+        or mask.dtype != torch.uint8
+        or not mask.is_contiguous()
+        or mask.device != base.device
+        or mask.data_ptr() % 16
+    ):
+        raise ValueError("Expected one aligned packed byte per eight Mamba adapter inputs.")
     out = torch.empty_like(base)
     _rank_input_adjoint[(rows // _BLOCK_M, width // _BLOCK_N)](
         base,
@@ -180,6 +204,7 @@ def _lora_input_adjoint(base, latent, weight, mask):
         width,
         _BLOCK_M,
         _BLOCK_N,
+        _DENSE_MASK,
         num_warps=4,
         enable_fp_fusion=False,
     )
@@ -191,7 +216,10 @@ class MambaLoraInputAdjoint(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, projected, x, frozen, a):
-        dropout_input, mask = torch.ops.aten.native_dropout(x, _DROPOUT, True)
+        if _DENSE_MASK:
+            dropout_input, mask = dense_dropout(x)
+        else:
+            dropout_input, mask = torch.ops.aten.native_dropout(x, _DROPOUT, True)
         inner = torch.mm(dropout_input, a.T)
         ctx.save_for_backward(frozen, a, dropout_input, mask)
         return projected, inner
@@ -224,6 +252,6 @@ def warm_mamba_lora_input_adjoint(device: torch.device, width: int) -> None:
         base = torch.zeros((_BLOCK_M, width), device=device, dtype=torch.bfloat16)
         latent = base.new_zeros((_BLOCK_M, MAMBA_LORA_RANK))
         a = base.new_zeros((MAMBA_LORA_RANK, width))
-        mask = torch.ones_like(base, dtype=torch.bool)
+        mask = warm_dense_dropout(base) if _DENSE_MASK else torch.ones_like(base, dtype=torch.bool)
         _lora_input_adjoint(base, latent, a, mask)
     _input_adjoint_warmed.add((device, width))

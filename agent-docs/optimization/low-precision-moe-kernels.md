@@ -17,10 +17,28 @@ For captured batch-one updates the runtime keeps read-only E4M3 transposes of 34
 Three optional switches alter the order of arithmetic on this single-rank recipe. Check loss on the target workload before using any combination.
 
 - `HALO_NEMOTRON_QAT_PREFIX_SCAN=1` reuses the existing FP32 Mamba prefix in the packed diagonal. Each head computes its interval decay from two prefix entries. The adjoint supplies row sums minus column sums to the shared cumulative sum.
+- `HALO_NEMOTRON_QAT_TURN_DX=1` requires the compact QAT prefix scan on one Hopper GPU.
+  The diagonal backward kernel computes the 64-feature by 32-key product in registers, then writes it in
+  the original key-major order. It defers the next operand load and limits register use to 128 per thread.
+  The compact scan warmup compiles this schedule before training. The standard schedule remains the default.
+- `HALO_NEMOTRON_QAT_SCAN_INPUTS=1` uses the original BF16 convolution view and FP32 time step
+  to form the two scaled Mamba operands inside their backward products. Enable it only with
+  `HALO_NEMOTRON_QAT_TURN_DX=1` and the compact prefix scan on one H100. A retained mixer
+  keeps its packed C basis for both readers instead of rebuilding all four buffers. This costs
+  2,048 more bytes per retained token per mixer on the live projection queue. A fully resident
+  eager mixer releases both 4,096-wide BF16 operands after forward.
 - `HALO_NEMOTRON_QAT_COMPACT_SCAN=1` requires this packed prefix path. The reverse scan reads the packed BF16 history used by the basis gradient. The unconsumed terminal state disappears. Both scan projections, their shared norm gradient and the diagonal input gradient cross kernel boundaries in BF16. Recurrence, prefix rates, products and norm reductions accumulate in FP32. This changes rounding and needs a loss comparison against stock.
 - `HALO_NEMOTRON_QAT_SHARED_DY=1` requires the QAT ReLU² gate path. The W2 adjoint loads one E4M3 token gradient in expert order and multiplies its dequantization scale by the positive route gate. This uses a sixth of the code and scale storage. It skips the BF16 rounding of the weighted gradient before quantization. LoRA still consumes the original weighted gradients, and loss must be checked against the original trainer.
 - `HALO_NEMOTRON_QAT_GRAPH_A=1` targets single-rank Lightning at batch one, 2K and 4K, with rank-32 adapters, full retention and FP8 Mamba mode 3. Both A products read the native Philox stream and store packed masks. During CUDA graph capture the kernel reads the generator addresses on replay to obtain fresh random words. The A adjoint reconstructs the dropped inputs on the B schedule. The W2 input adjoint applies the ReLU² derivative. The memory saved holds additional transposed frozen banks. This path excludes the checkpointed expert tape.
 - `HALO_NEMOTRON_QAT_DENSE_STORAGE=1` registers the exact forward E4M3 codes as the frozen parameters after both directions warm. This releases the BF16 source across all 46 Mamba and 46 shared projections. The transpose, FP32 scale and BF16 adapters are unchanged. Use the original public checkpoint for reload. Only adapter saves are supported, with no merge into frozen weights.
+- `HALO_NEMOTRON_QAT_DENSE_MASK=1` stores one mask bit for each BF16 input to both dense Mamba
+  adapters. The existing input adjoint reads the bits while forming the rank-32 gradient. It uses
+  the Torch generator in eager mode and CUDA graphs. Both QAT projections must use rank-32 input
+  adjoints on a single H100 SXM. No-grad checkpoint forwards still call PEFT's native dropout.
+- `HALO_NEMOTRON_QAT_WIDE_PACKET=1` uses paired BF16 activation, dropout and a 64-column K tile in
+  the two routed rank-32 input adapters. It requires the short graphed adapters or both cold adapters
+  with expert tape on one H100 SXM. The native Philox reservation and ten rounds are unchanged.
+  The activation pair applies only to the raw joined W2 path. The mask is still one bit per routed value.
 - `HALO_NEMOTRON_QAT_DX_PAIRS` can spend available HBM on complete backward bank pairs in the packed eager path. Select 0 through 23 layers. The remaining suffix uses two prefetch panels in reverse decoder order. Short CUDA graphs have a separate fixed plan.
 - `HALO_NEMOTRON_QAT_RELU2_GATE=1` releases routed W2 outputs after the forward combine. On positive selected gates the product of an expert input to ReLU² and its adjoint, summed and divided by twice the gate, gives the gate derivative in real arithmetic. Independent FP8 casts make this approximate. On 32K updates the released storage permits a trial with all 23 expert tape slots on device.
 - `HALO_NEMOTRON_QAT_SPARSE_ROUTER=1` contracts six FP32 sigmoid derivatives directly with the six chosen frozen BF16 rows. The expert tape excludes forced routes. Only the order of the input-gradient sum changes. The forward still selects experts with the original FP32 logits.

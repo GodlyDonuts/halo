@@ -113,5 +113,30 @@ def test_live_scan_rejects_partial_rebuild():
         frame.finish_scan()
 
 
+def test_inline_scan_keeps_only_the_shared_basis():
+    pool = _Queue()
+    frame = live.LiveScan(pool, 0)
+    x = torch.ones(pool.shape, dtype=torch.bfloat16)
+    diag, summary, c = [torch.ones((2, 3, 8), dtype=torch.bfloat16) for _ in range(3)]
+    with frame.capture():
+        ticket = frame.pack(x[..., :8])
+        frame.prepare((), diag, summary, c, inline=True)
+        for t in (diag, summary):
+            with pytest.raises(RuntimeError, match="expanded input"):
+                frame.pack(t)
+        first = frame.pack(c)
+        with pytest.raises(RuntimeError, match="same C basis"):
+            frame.finish_scan()
+        second = frame.pack(c.transpose(1, 2))
+        frame.finish_scan()
+    assert frame.inputs is None and frame.basis_saves == 2
+    assert frame.unpack(second).data_ptr() == c.data_ptr()
+    c.zero_()
+    with pytest.raises(RuntimeError, match="changed"):
+        frame.unpack(first)
+    assert torch.equal(frame.unpack(ticket), x[..., :8])
+    assert not frame.live and not frame.rebuilt
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

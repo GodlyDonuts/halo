@@ -22,8 +22,10 @@ from halo.kernels import (
     mamba_norm,
     mamba_scan,
     mamba_scan_norm,
+    mamba_split_conv,
     mamba_state_projections,
     mamba_state_relay,
+    mamba_stream,
 )
 from halo.models.families import nemotron_h
 from halo.models.families.nemotron_h import apply_nemotron_h_patches
@@ -562,6 +564,8 @@ def test_native_lightning_scan_gated_norm(
             mamba_state_relay._merge_state_input_vjp,
             mamba_scan._dual_recurrence_kernel,
             mamba_scan._state_summary_adjoint_kernel,
+            mamba_stream._stream_state,
+            mamba_stream._reverse_stream,
         )
 
         def caches():
@@ -602,6 +606,17 @@ def test_native_lightning_scan_gated_norm(
             return mamba_scan_norm.mamba_scan_gated_norm(*args, off_adjoint=off_adjoint)
 
         carry_calls = []
+        stream_calls = []
+
+        def stream(*args, **kwargs):
+            raw, edge = mamba_stream.mamba_stream_state(*args, **kwargs)
+            replay = torch.is_grad_enabled()
+            assert (edge is not None) == replay
+            assert raw.shape[:2] == (shape[0], shape[1] // 128) and raw.dtype == torch.float32
+            if replay:
+                assert edge.dtype == torch.bfloat16 and edge.shape == raw.shape
+            stream_calls.append(replay)
+            return raw, edge
 
         def carry(*args, **kwargs):
             history, final, packed = mamba_scan.mamba_interchunk_with_carry_pack(*args, **kwargs)
@@ -613,16 +628,15 @@ def test_native_lightning_scan_gated_norm(
         with (
             patch.object(nemotron_h, "mamba_scan_gated_norm", fused),
             patch.object(nemotron_h, "mamba_interchunk_with_carry_pack", carry),
+            patch.object(nemotron_h, "mamba_stream_state", stream),
         ):
             native = run("0")
             candidate = run("1")
             bf16_off = run("1", off_flag="1")
-        if shape in mamba_scan_norm.LIGHTNING_CHECKPOINT_SHAPES:
-            assert carry_calls == [True, False]
-        elif shape == (1, 8192):
-            assert carry_calls == [False, False]
-        else:
-            assert not carry_calls
+        # The ordered stream owns both the packed state and its consumer.
+        # An independent carry call in either pass would duplicate that work.
+        assert not carry_calls
+        assert stream_calls == [False, True], stream_calls
         assert observed == [(False, False), (True, False), (False, False), (True, True)], observed
         assert all(warmed) and caches() == warmed
         for before, direct, off in zip(native, candidate, bf16_off, strict=True):
@@ -630,6 +644,19 @@ def test_native_lightning_scan_gated_norm(
             reference = before.contiguous().view(torch.uint8)
             assert torch.equal(reference, direct.contiguous().view(torch.uint8))
             assert torch.equal(reference, off.contiguous().view(torch.uint8))
+
+        if shape in ((1, 8192), (4, 4096), (1, 2048)):
+            # Isolate the new convolution edge, holding the rank-32 and scan paths fixed.
+            mamba_split_conv.warm_projected_conv(device)
+            kernel = mamba_split_conv._projected_dx
+            compiled = set(kernel.device_caches[torch.cuda.current_device()][0])
+            with patch.dict(environ, {"HALO_NEMOTRON_QAT_FP8": "1", "HALO_NEMOTRON_QAT_SPLIT_CONV": "1"}):
+                with patch.object(nemotron_h, "projected_conv", wraps=mamba_split_conv.projected_conv) as projected:
+                    split = run("1", off_flag="1")
+                assert projected.call_count == 2
+            assert compiled and set(kernel.device_caches[torch.cuda.current_device()][0]) == compiled
+            for ref, value in zip(bf16_off, split, strict=True):
+                assert torch.equal(ref.contiguous().view(torch.uint8), value.contiguous().view(torch.uint8))
 
 
 def _layer_milliseconds(device: torch.device, lengths: tuple[int, ...] | None) -> float:

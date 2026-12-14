@@ -506,6 +506,7 @@ MANIFEST: dict[str, TestSpec] = {
     ),
     "kernels/test_mamba_epilogue.py": TestSpec(nproc=1, markers=("gpu", "core", "1gpu", "nemotron"), timeout=900),
     "kernels/test_mamba_scan.py": TestSpec(nproc=1, markers=("gpu", "core", "1gpu", "nemotron"), timeout=900),
+    "kernels/test_mamba_split_conv.py": TestSpec(nproc=1, markers=("gpu", "core", "1gpu", "nemotron"), timeout=900),
     "kernels/test_mamba_state_projections.py": TestSpec(
         nproc=1, markers=("gpu", "core", "1gpu", "nemotron"), timeout=900
     ),

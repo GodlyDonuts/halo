@@ -11,6 +11,16 @@ import triton.language as tl
 from triton.experimental import gluon
 from triton.experimental.gluon import language as gl
 
+from halo.env import env_flag
+
+_TURN_DX = env_flag("HALO_NEMOTRON_QAT_TURN_DX")
+if _TURN_DX and not (
+    env_flag("HALO_NEMOTRON_QAT_FP8")
+    and env_flag("HALO_NEMOTRON_QAT_PREFIX_SCAN")
+    and env_flag("HALO_NEMOTRON_QAT_COMPACT_SCAN")
+):
+    raise ValueError("The transposed Lightning diagonal product requires the compact QAT prefix scan.")
+
 _TOKEN_TILE = 32
 _CHUNK = 128
 _HEADS = 64
@@ -175,6 +185,8 @@ def _column_band(
     state: tl.constexpr,
     t: tl.constexpr,
     q: tl.constexpr,
+    turn: tl.constexpr,
+    step,
 ):
     heads_in_group: tl.constexpr = heads // groups
     tiles: tl.constexpr = chunk // t
@@ -208,8 +220,8 @@ def _column_band(
             source = ((batch_chunk * heads + head) * chunk + key[:, None]) * width + feature[None, :]
         else:
             source = value_base + key[:, None] * heads * width + feature[None, :]
-        # Avoid carrying a second operand across the first dot for unpacked FP32 bases.
-        if b.dtype.element_ty == tl.bfloat16:
+        # Keep the value fragment out of the live range of the transposed product.
+        if b.dtype.element_ty == tl.bfloat16 and not turn:
             value = tl.load(values + source).to(tl.bfloat16)
         grad_base = grad + (batch_chunk * chunk * heads + head) * width
         grad_value = tl.load(
@@ -218,9 +230,20 @@ def _column_band(
             0.0,
         ).to(tl.bfloat16)
         weight = affinity * decay
-        weighted_grad = tl.dot(tl.trans(weight.to(tl.bfloat16)), grad_value)
+        if turn:
+            # 64 features by 32 keys gives Hopper a full warp-group M tile.
+            # Keep the query reduction in order and transpose only the result view.
+            weighted_grad = tl.trans(tl.dot(tl.trans(grad_value), weight.to(tl.bfloat16)))
+        else:
+            weighted_grad = tl.dot(tl.trans(weight.to(tl.bfloat16)), grad_value)
         tl.store(dx + value_base + key[:, None] * heads * width + feature[None, :], weighted_grad)
-        if b.dtype.element_ty != tl.bfloat16:
+        if step is not None:
+            tl.static_assert(turn)
+            absolute = batch_chunk * chunk + key
+            x = tl.load(values + absolute[:, None] * 6144 + head * width + feature[None, :])
+            dt = tl.load(step + absolute * heads + head)
+            value = (x.to(tl.float32) * dt[:, None]).to(tl.bfloat16)
+        elif b.dtype.element_ty != tl.bfloat16 or turn:
             value = tl.load(values + source).to(tl.bfloat16)
         matrix_grad = tl.dot(grad_value, tl.trans(value))
         group_grad += matrix_grad * decay
@@ -263,13 +286,22 @@ def _tile_owner_kernel(
     groups: tl.constexpr,
     state: tl.constexpr,
     t: tl.constexpr,
+    turn: tl.constexpr = False,
+    step=None,
 ):
     # A group of adjacent bands reads overlapping slices of the same upstream gradient.
     tile = tl.program_id(0)
     bands: tl.constexpr = chunk // t
-    batch_chunk = (tile // (groups * bands)).to(tl.int64)
-    batch, chunk_index = batch_chunk // chunks, batch_chunk % chunks
-    group, key_tile = tile // bands % groups, tile % bands
+    if step is not None:
+        # The two extra grid coordinates avoid the variable integer divide
+        # and let the packed 128-register loop keep both input pointers live.
+        batch_chunk = (tl.program_id(2) * chunks + tl.program_id(1)).to(tl.int64)
+        group, key_tile = tile // bands, tile % bands
+        batch, chunk_index = tl.program_id(2), tl.program_id(1)
+    else:
+        batch_chunk = (tile // (groups * bands)).to(tl.int64)
+        batch, chunk_index = batch_chunk // chunks, batch_chunk % chunks
+        group, key_tile = tile // bands % groups, tile % bands
     if key_tile < 2:
         _column_band(
             b,
@@ -298,6 +330,8 @@ def _tile_owner_kernel(
             state,
             t,
             4 * t,
+            turn,
+            step,
         )
     elif key_tile == 2:
         _column_band(
@@ -327,6 +361,8 @@ def _tile_owner_kernel(
             state,
             t,
             2 * t,
+            turn,
+            step,
         )
     else:
         _column_band(
@@ -356,6 +392,8 @@ def _tile_owner_kernel(
             state,
             t,
             t,
+            turn,
+            step,
         )
 
 
@@ -448,6 +486,8 @@ def supports_mamba_diagonal_adjoint(basis: torch.Tensor, values: torch.Tensor) -
 
 @cache
 def _record_bands(device: torch.device, batch: int, length: int, packed: bool, copied: bool, joined: bool) -> None:
+    if _TURN_DX:
+        logging.getLogger(__name__).info("Lightning used a feature-major diagonal input gradient on %s.", device)
     if joined:
         logging.getLogger(__name__).info(
             "Lightning joined state and diagonal basis gradients on %s for %d x %d tokens.", device, batch, length
@@ -471,6 +511,7 @@ def mamba_diagonal_adjoint(
     *,
     state_basis: tuple[torch.Tensor, torch.Tensor] | None = None,
     prefix: bool = False,
+    step: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Return FP32 rates, value adjoints in the incoming dtype and optionally joined BF16 basis gradients."""
     batch, chunks, tokens, heads, width = values.shape
@@ -494,9 +535,22 @@ def mamba_diagonal_adjoint(
         raise ValueError("The Mamba adjoint requires FP32 rates and matching scan gradients.")
     if c.shape != b.shape or grad.shape != values.shape or rates.shape != (batch, heads, chunks, tokens):
         raise ValueError("The scan and its adjoint must have matching shapes.")
+    if _TURN_DX and not (prefix and packed and values.dtype == grad.dtype == torch.bfloat16):
+        raise ValueError("The transposed Lightning product needs packed BF16 values and gradients with FP32 prefixes.")
     operands = (b.transpose(2, 3), c.transpose(2, 3)) if packed else (b, c)
     data = values.transpose(2, 3) if values.dtype == torch.bfloat16 else values
-    if not all(x.is_contiguous() for x in (*operands, data)):
+    if step is not None and (
+        not _TURN_DX
+        or batch * chunks * tokens > 32768
+        or values.stride()[1:] != (tokens * 6144, 6144, width, 1)
+        or (batch > 1 and values.stride(0) != chunks * tokens * 6144)
+        or step.shape != (batch, chunks * tokens, heads)
+        or step.dtype != torch.float32
+        or not step.is_contiguous()
+        or step.device != values.device
+    ):
+        raise ValueError("The inline diagonal requires the original Lightning convolution view and FP32 steps.")
+    if not all(x.is_contiguous() for x in operands) or (step is None and not data.is_contiguous()):
         raise ValueError("Mamba diagonal adjoint requires contiguous B, C, and scan values.")
     # The fused norm emits contiguous dScan. Normalize externally supplied gradients
     # once so each 32-key band can use aligned vector loads across the 64 features.
@@ -516,7 +570,8 @@ def mamba_diagonal_adjoint(
         if not prefix and packed and values.dtype == torch.bfloat16
         else None
     )
-    _tile_owner_kernel[(batch * chunks * _GROUPS * tiles,)](
+    grid = (_GROUPS * tiles, chunks, batch) if step is not None else (batch * chunks * _GROUPS * tiles,)
+    _tile_owner_kernel[grid](
         b,
         c,
         rates,
@@ -538,7 +593,10 @@ def mamba_diagonal_adjoint(
         _GROUPS,
         _STATE,
         _TOKEN_TILE,
-        num_stages=2,
+        _TURN_DX,
+        *((step,) if step is not None else ()),
+        num_stages=1 if _TURN_DX else 2,
+        **({"maxnreg": 128} if _TURN_DX else {}),
         num_warps=8,
         enable_fp_fusion=False,
     )

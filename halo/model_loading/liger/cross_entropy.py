@@ -20,6 +20,8 @@ from transformers.loss import loss_utils
 
 from halo.env import env_flag
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX, chunked_token_sum, cross_entropy_sum, logit_chunk_rows
+from halo.kernels.lowp.nemotron_head import MODE as SCORE_MODE
+from halo.kernels.lowp.nemotron_head import score_head
 from halo.models.head_transform import HeadTransform, resolve_head_transform, resolve_head_transform_spec
 from halo.models.introspection.config_access import get_config_field
 from halo.models.introspection.unwrapping import base_transformers_model
@@ -325,6 +327,8 @@ def _fused_causal_lm_loss(
             fused_hidden_states, labels, shift_labels, kwargs.get("ignore_index", LABEL_IGNORE_INDEX)
         )
         labels = None
+    if SCORE_MODE:
+        return score_head(model.lm_head, fused_hidden_states, labels, shift_labels, kwargs)
     result = LigerForCausalLMLoss(
         hidden_states=fused_hidden_states,
         lm_head_weight=weight,

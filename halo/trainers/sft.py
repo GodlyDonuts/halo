@@ -18,6 +18,8 @@ from halo.distributed.expert_parallel.families.nemotron_h import (
     configure_nemotron_wide_routed_up,
 )
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
+from halo.kernels.lowp.nemotron_head import MODE as SCORE_MODE
+from halo.kernels.lowp.nemotron_head import prepare_head
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
 from halo.models.attention.tree_plan import TREE_ATTENTION_KEY
 from halo.models.families.nemotron_mamba_lora import install_nemotron_mamba_lora
@@ -158,6 +160,10 @@ class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
             lowp=self.parallelism_config.lowp,
             rows=self.args.max_length * self.args.per_device_train_batch_size if self.args.max_length else None,
         )
+        if SCORE_MODE:
+            if self.args.world_size != 1 or self.args.do_eval:
+                raise RuntimeError("Frozen vocabulary QAT supports only local training.")
+            prepare_head(base_transformers_model(self.model))
         configure_nemotron_async_checkpoint_inputs(self.model, self.args)
         configure_nemotron_pinned_down(
             self.model,
