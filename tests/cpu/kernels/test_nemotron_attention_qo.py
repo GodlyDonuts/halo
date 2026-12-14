@@ -25,3 +25,7 @@ def test_key_value_projections_and_other_products_stay_separate(monkeypatch):
     x = torch.ones((2, 256), dtype=w.dtype)
     assert not products.enabled_attention_product(w.shape)
     assert torch.equal(products.mamba_input_gradient(x, w, attention=True), x @ w)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

@@ -26,3 +26,7 @@ def test_early_rows_preserve_documents_and_gradients(monkeypatch, active):
     shifted, row_ids = ce._active_rows(None, expected, -100)
     assert torch.equal(layout[0], shifted)
     assert torch.equal(layout[1], row_ids)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))
