@@ -34,8 +34,10 @@ The workload is the unchanged Halo nemotron-3.5-lightning-sft-lora-ep8 row. Its 
 | 16384x1 | ranked | 17453.059 | 2.6563× | 61.49 / 69.75 | 83.0 | 0.0073% | pass |
 | 16384x1 | opcache | 17475.237 | 2.6596× | 61.61 / 70.28 | 84.7 | 0.0346% | pass |
 | 16384x1 | hostbank | 19596.937 | 2.9825× | 61.11 / 69.45 | 94.6 | 0.1080% | pass |
+| 16384x1 | wideplus | 19951.791 | 3.0366× | 60.95 / 70.68 | 88.7 | 0.1843% | pass |
 | 32768x1 | base | 6353.710 | 1.0000× | 54.88 / 74.49 | 201.1 | — | control |
 | 32768x1 | hostbank | 15833.342 | 2.4919× | 65.90 / 76.32 | 113.1 | 0.1605% | pass |
+| 32768x1 | wideplus | 16327.578 | 2.5697× | 65.97 / 76.27 | 115.3 | 0.1955% | pass |
 
 ## Other attempts
 
@@ -72,3 +74,7 @@ These commands check the included files and recompute the single-pair comparison
 PYTHONPATH="$BASE" python -B "$EP8/judge.py" "$EP8/raw/results" r > /tmp/ep8-readback.json
 cmp "$EP8/checks.json" /tmp/ep8-readback.json
 ```
+
+## Shared projections at long context
+
+The last two wideplus runs extend hostbank with resident E4M3 orientations of the shared feed-forward weights in forward and in the input adjoint. The same overlay reports a local projection on first use per bank and tile layout instead of logging each row count. These effects were measured together. Each launch logged 368 forward products and 368 input adjoints at first use, plus restoration of all 46 parked banks on each of eight ranks. This is approximate FP8 arithmetic. The records support the listed loss checks, not bitwise equivalence to BF16.

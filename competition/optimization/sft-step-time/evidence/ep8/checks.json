@@ -754,5 +754,89 @@
     "within_static_floor": true,
     "loss_mean": "unscored, requires three runs per arm",
     "noise": "unscored, requires repeats"
+  },
+  "wideplus-16384x1-r": {
+    "control": "base-16384x1-r",
+    "one_pair": true,
+    "rate_ratio": 3.036601940312766,
+    "checks": {
+      "batch_digests": {
+        "pass": true,
+        "problems": []
+      },
+      "order": {
+        "pass": true,
+        "repeats": {}
+      },
+      "data": {
+        "pass": true,
+        "repeats": {}
+      },
+      "finite_loss": {
+        "pass": true,
+        "problems": []
+      },
+      "step1_loss": {
+        "head": [
+          1.216315507888794
+        ],
+        "band": [
+          1.2011397278308868,
+          1.2254051768779755
+        ],
+        "outside": [],
+        "pass": true
+      },
+      "loss_band": {
+        "pass": true,
+        "outside": []
+      }
+    },
+    "relative_mean_drift": 0.0018433057040370127,
+    "within_static_floor": true,
+    "loss_mean": "unscored, requires three runs per arm",
+    "noise": "unscored, requires repeats"
+  },
+  "wideplus-32768x1-r": {
+    "control": "base-32768x1-r",
+    "one_pair": true,
+    "rate_ratio": 2.5697706401425493,
+    "checks": {
+      "batch_digests": {
+        "pass": true,
+        "problems": []
+      },
+      "order": {
+        "pass": true,
+        "repeats": {}
+      },
+      "data": {
+        "pass": true,
+        "repeats": {}
+      },
+      "finite_loss": {
+        "pass": true,
+        "problems": []
+      },
+      "step1_loss": {
+        "head": [
+          1.2026214599609375
+        ],
+        "band": [
+          1.1876256966590881,
+          1.2116181349754334
+        ],
+        "outside": [],
+        "pass": true
+      },
+      "loss_band": {
+        "pass": true,
+        "outside": []
+      }
+    },
+    "relative_mean_drift": 0.001955251440084682,
+    "within_static_floor": true,
+    "loss_mean": "unscored, requires three runs per arm",
+    "noise": "unscored, requires repeats"
   }
 }
