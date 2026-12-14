@@ -1,10 +1,4 @@
-"""Reuse a compact Lightning scan's two outputs and chunk history in a checkpoint.
-
-The original BF16 diagonal, off-diagonal and carried state and both packed
-bases are the only retained data. Backward uses the ordinary scan kernels
-with the recomputed convolution and step inputs. The recurrent graph and all
-three VJPs are rebuilt on replay.
-"""
+"""Reuse compact Lightning scan outputs and chunk history across a checkpoint."""
 
 from dataclasses import dataclass
 
