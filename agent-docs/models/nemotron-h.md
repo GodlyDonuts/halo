@@ -274,6 +274,15 @@ The transport preflight's default parameter does not exist on this family: pass 
 
 ### Joining routed E4M3 conversions
 
+With local Lightning QAT and inline scan sources, `HALO_NEMOTRON_QAT_SCAN_MIB`
+budgets whole compact scan outputs for checkpointed layers. Each layer
+holds the diagonal, off-diagonal, state before each chunk and both packed
+bases in BF16, or 28,672 bytes per token. The VJPs read the original
+convolution and time-step views on recomputation. Inspired by
+[Profilist's public scan replay](https://github.com/Profilist/halo/blob/7de522b22b4287a7b647b32f8402d21e4e1e95fa/halo/models/families/nemotron_h.py),
+this version reuses the existing three Lightning backward kernels and
+the current checkpoint scope. The standard budget is zero.
+
 With local Lightning QAT and native fused AdamW, `HALO_NEMOTRON_QAT_GUARDED_CLIP=1`
 keeps Halo's reduction and clipping coefficient. One GPU kernel checks the
 coefficient before touching the gradients. It updates disjoint contiguous

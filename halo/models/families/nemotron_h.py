@@ -46,6 +46,7 @@ from halo.kernels.mamba_scan_norm import (
     mamba_scan_norm_supported,
     warm_mamba_scan_gated_norm,
 )
+from halo.kernels.mamba_scan_replay import ScanPacket
 from halo.kernels.mamba_split_conv import projected_conv, warm_projected_conv
 from halo.kernels.mamba_state_projections import mamba_off_projection, mamba_state_summary, share_mamba_basis
 from halo.kernels.mamba_stream import mamba_stream_state, scan_inputs, warm_stream_state
@@ -62,7 +63,7 @@ from halo.kernels.routed_up_projection import (
 from halo.models.attention.tensor_memo import TensorMemo
 from halo.models.families.nemotron_live_scan import LiveScan
 from halo.models.families.nemotron_mamba_lora import warm_nemotron_mamba_lora
-from halo.models.gradient_checkpointing import in_backward_pass, patch_layer_forward
+from halo.models.gradient_checkpointing import active_recompute_scope, in_backward_pass, patch_layer_forward
 from halo.models.kernel_warmups import register_kernel_warmup, register_load_warmup
 from halo.models.row_documents import row_documents
 from halo.models.upstream.conversion_overrides import NEMOTRON_H_COMPOSITE_CLASS
@@ -152,6 +153,7 @@ class _MambaNormScope:
         self.bf16_off_adjoint = bf16_off_adjoint
         self.fused = False
         self.live_scan: LiveScan | None = None
+        self.packet: dict | None = None
         self.pending: _PendingMambaNorm | _DeferredScan | None = None
 
     def defer(self, diagonal, raw_off, decay, hidden, residual_scale, hidden_adjoint, *, off_adjoint=None):
@@ -308,6 +310,9 @@ def _grouped_chunk_scan(
         and get_global_world_size() == 1
     ):
         raise ValueError("Compact Mamba requires the packed single-rank QAT scan and both BF16 adjoints.")
+    packet = None if norm_scope is None else norm_scope.packet
+    if packet is not None and not compact:
+        raise RuntimeError("A stored Lightning scan requires compact QAT.")
     basis_inputs = None
     prepared = summary_values = sources = None
     packed_b = packed_c = packed_basis = None
@@ -325,6 +330,14 @@ def _grouped_chunk_scan(
                 basis_inputs = (B.unflatten(1, (-1, chunk_size)), C.unflatten(1, (-1, chunk_size)))
             live_scan = norm_scope.live_scan if norm_scope is not None else None
             sources = scan_inputs(hidden_states, dt, decay)
+            if packet is not None and torch.is_grad_enabled():
+                y_diag, raw_off, hidden_adjoint, off_adjoint = ScanPacket.replay(
+                    packet, hidden_states, dt, decay, D, A_cumsum, basis_inputs, sources
+                )
+                _record_compact_scan(hidden_states.device, batch, length)
+                return norm_scope.defer(
+                    y_diag, raw_off, A_cumsum, hidden_states, D, hidden_adjoint, off_adjoint=off_adjoint
+                ), None
             if live_scan is not None:
                 operands = (hidden_states, B, C, dt, decay)
             (scaled_hidden, hidden_adjoint, state_adjoint, B, C, prepared, summary_values, packed_b, packed_c) = (
@@ -426,9 +439,23 @@ def _grouped_chunk_scan(
     ):
         if prepared is None or packed_basis is None:
             raise RuntimeError("The ordered Lightning scan requires all four packed inputs.")
-        raw_off, off_adjoint = mamba_stream_state(
-            B, C, state_adjoint, A_cumsum[..., -1], summary_values, packed_b, packed_c, compact=compact, inputs=sources
+        result = mamba_stream_state(
+            B,
+            C,
+            state_adjoint,
+            A_cumsum[..., -1],
+            summary_values,
+            packed_b,
+            packed_c,
+            compact=compact,
+            inputs=sources,
+            retain=packet is not None,
         )
+        if packet is None:
+            raw_off, off_adjoint = result
+        else:
+            raw_off, off_adjoint, history = result
+            ScanPacket(y_diag, raw_off, history, packed_b, packed_c).store(packet)
         if norm_scope.live_scan is not None:
             norm_scope.live_scan.finish_scan()
         if compact and torch.is_grad_enabled():
@@ -1020,6 +1047,17 @@ def _patch_mamba_mixer() -> None:
             return original_forward(self, hidden_states, cache, attention_mask, **kwargs)
         scope = _MambaNormScope(self.norm, bf16_off_adjoint=env_flag(_MAMBA_BF16_OFF_ADJOINT_ENV))
         queue = getattr(self, "_live_scan_queue", None)
+        if getattr(self, "_keep_scan_packet", False):
+            owner = active_recompute_scope()
+            if (
+                owner is None
+                or not owner.grad_enabled
+                or not owner.reentrant_with_rng
+                or owner.is_recompute != torch.is_grad_enabled()
+                or queue is not None
+            ):
+                raise RuntimeError("Compact scan packet lost its owning reentrant checkpoint.")
+            scope.packet = owner.slot(self, "compact_scan")
         if queue is not None:
             if not torch.is_grad_enabled() or in_backward_pass() or torch.cuda.is_current_stream_capturing():
                 raise RuntimeError("Live Lightning scan requires an ordinary retained mixer.")

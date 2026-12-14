@@ -7,7 +7,7 @@ import torch
 from peft.tuners.lora.layer import Linear
 from torch import nn
 
-from halo.env import env_flag
+from halo.env import env_flag, env_non_negative_int
 from halo.kernels.lowp.mamba_fp8 import DENSE_DTYPE
 from halo.kernels.mamba_lora_residual import (
     ATTENTION_MASK,
@@ -363,6 +363,22 @@ def install_dense_adjoints(decoder, shape):
         ):
             raise RuntimeError("Unexpected checkpoint storage for long Lightning attention.")
         attention = LightningAttentionReplay(decoder, shape)
+    cap = env_non_negative_int("HALO_NEMOTRON_QAT_SCAN_MIB", 0)
+    if cap:
+        # Three 4096-channel planes and the 1024-channel B and C bases.
+        per_layer = shape[0] * shape[1] * (3 * 4096 + 2 * 1024) * 2
+        layers = [b for b in dense if b.block_type == "linear_attention"]
+        count = min(len(layers), cap * 1024**2 // per_layer)
+        if (
+            not count
+            or not resident
+            or not env_flag("HALO_NEMOTRON_QAT_SCAN_INPUTS")
+            or any(not block.gradient_checkpointing or hasattr(block.mixer, "_keep_scan_packet") for block in layers)
+        ):
+            raise ValueError("Scan retention requires a complete, checkpointed Lightning mixer within budget.")
+        for block in layers[-count:]:
+            block.mixer._keep_scan_packet = True
+        logger.info("Lightning held %d compact Mamba packets totaling %d bytes.", count, count * per_layer)
     bindings = tuple(_bind(block, shape, record, attention) for block in dense)
     if len({id(binding) for _, _, binding, _ in bindings}) != len(dense):
         raise RuntimeError("Dense adjoints require distinct checkpoint scopes.")

@@ -397,7 +397,7 @@ def _record_stream(device: torch.device, history: bool, tile: int, batch: int, l
 
 class _StreamState(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, b, c, edge, decay, left, pb, pc, training, tile, compact, inputs):
+    def forward(ctx, b, c, edge, decay, left, pb, pc, training, tile, compact, inputs, retain=False):
         device = decay.device
         batch, _, chunks = decay.shape
         if device not in _warm or not _warm[device] or left.requires_grad:
@@ -405,13 +405,13 @@ class _StreamState(torch.autograd.Function):
         u, v = _state_operand(b, pb), _state_operand(c, pc)
         if edge.dtype != torch.bfloat16 or edge.shape != left.shape or edge.device != device:
             raise ValueError("Expected a BF16 state-product relay.")
-        out, carried, packed = emit(left, u, v, decay, training, (tile, 1, 4, 2), compact=compact)
+        out, carried, packed = emit(left, u, v, decay, training or retain, (tile, 1, 4, 2), compact=compact)
         if frozenset(_stream_state.device_caches[device.index][0]) != _warm[device]:
             raise RuntimeError("New stream-state signature after load.")
         _record_stream(device, training, tile, batch, chunks * 128)
         raw = out.reshape(batch, chunks, 8, 128, 8, 64).transpose(2, 3)
         if not training:
-            return raw, None
+            return (raw, None, packed) if retain else (raw, None)
         ctx.set_materialize_grads(False)
         if inputs is not None:
             if not compact or carried is not None:
@@ -463,11 +463,15 @@ class _StreamState(torch.autograd.Function):
         return db, dc, ds, dd, None, None, None, None, None, None, None
 
 
-def mamba_stream_state(b, c, edge, decay, left, pb, pc, *, compact=False, inputs=None):
+def mamba_stream_state(b, c, edge, decay, left, pb, pc, *, compact=False, inputs=None, retain=False):
     """Stream the packed state products only for a zero initial state and norm-only consumer."""
     training = torch.is_grad_enabled()
     batch, _, chunks = decay.shape
     tile = 16 if training and batch == 1 else 32
     if (inputs is not None) != (training and SCAN_INPUTS):
         raise RuntimeError("Inconsistent Lightning state source policy.")
+    if retain:
+        if training or not compact or not SCAN_INPUTS:
+            raise RuntimeError("Only the cold compact Lightning scan can retain carry history.")
+        return _StreamState.apply(b, c, edge, decay, left, pb, pc, training, tile, compact, inputs, True)
     return _StreamState.apply(b, c, edge, decay, left, pb, pc, training, tile, compact, inputs)
