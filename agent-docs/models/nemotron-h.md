@@ -283,6 +283,14 @@ convolution and time-step views on recomputation. Inspired by
 this version reuses the existing three Lightning backward kernels and
 the current checkpoint scope. The standard budget is zero.
 
+With 32K total tokens and full checkpointing, `HALO_NEMOTRON_QAT_SCAN_SPILL=1`
+moves thirteen BF16 mixer input projections to pinned host memory. The same
+projection queue prefetches each result before the backward consumer.
+This costs 8,372 MiB of pinned memory and transfers the same amount in
+each direction per update. Raising the scan budget from 5,376 to 13,440 MiB
+then trades those projections for nine additional compact scan packets.
+The two tail mixers stay local to start backward without a projection wait.
+
 With local Lightning QAT and native fused AdamW, `HALO_NEMOTRON_QAT_GUARDED_CLIP=1`
 keeps Halo's reduction and clipping coefficient. One GPU kernel checks the
 coefficient before touching the gradients. It updates disjoint contiguous

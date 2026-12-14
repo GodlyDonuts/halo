@@ -32,10 +32,19 @@ def projection_roster(shape):
     return (0, 1, 4, 7, 10, 13, 14, 16, 18, 19, 21, 22)
 
 
+def spill_indices(shape, layers):
+    """Select thirteen writes and keep the last two mixers local for the initial reverse prefetch."""
+    if shape not in ((1, 32768), (2, 16384)) or len(layers) != 23:
+        raise ValueError("Scan packet exchange needs all 23 checkpointed Lightning projections at 32K tokens.")
+    # Skip the two startup mixers. Place most writes around the six attention
+    # gaps and leave a full interval every third mixer for the checkpoint ring.
+    return tuple(i for i in range(2, len(layers) - 2) if i % 3 != 1)
+
+
 class ProjectionReplay:
     """Hold selected projections on device or stage all but the final two on a copy stream."""
 
-    def __init__(self, layers, shape, device, *, resident=False, live_scan=False):
+    def __init__(self, layers, shape, device, *, resident=False, live_scan=False, spill=False):
         if resident and not 1 <= len(layers) <= 23:
             raise ValueError("Resident Mamba projection replay needs a nonempty prefix of the 23 mixers.")
         if live_scan and (resident or not 3 <= len(layers) <= 23):
@@ -50,13 +59,14 @@ class ProjectionReplay:
         self.shape = (*shape, INPUT_COLUMNS)
         self.device = device
         self.stream = torch.cuda.current_stream(device)
-        self.outward = None if resident else torch.cuda.Stream(device=device)
-        self.inward = None if resident else torch.cuda.Stream(device=device)
-        # begin(i) waits for i - 2, so the final two always stay on device.
-        copies = 0 if resident else len(layers) - 2
-        self.cpu = {
-            i: torch.empty(self.shape, dtype=torch.bfloat16, device="cpu", pin_memory=True) for i in range(copies)
-        }
+        if spill and (not resident or live_scan):
+            raise ValueError("Scan packet exchange needs the resident checkpoint queue.")
+        # begin(i) fences i - 2. take(i) prepares exactly i - 1, including holes
+        # in the CPU roster. The two final projections always stay on device.
+        copies = spill_indices(shape, layers) if spill else range(0 if resident else len(layers) - 2)
+        self.outward = torch.cuda.Stream(device=device) if copies else None
+        self.inward = torch.cuda.Stream(device=device) if copies else None
+        self.cpu = {i: torch.empty(self.shape, dtype=torch.bfloat16, device="cpu", pin_memory=True) for i in copies}
         self.events = {i: (torch.cuda.Event(), torch.cuda.Event()) for i in self.cpu}
         for pair in self.events.values():
             for event in pair:

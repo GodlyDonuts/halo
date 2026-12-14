@@ -365,6 +365,11 @@ def install_dense_adjoints(decoder, shape):
             raise RuntimeError("Unexpected checkpoint storage for long Lightning attention.")
         attention = LightningAttentionReplay(decoder, shape)
     cap = env_non_negative_int("HALO_NEMOTRON_QAT_SCAN_MIB", 0)
+    spill = env_flag("HALO_NEMOTRON_QAT_SCAN_SPILL")
+    if spill and not (
+        resident and not live_scan and shape in ((1, 32768), (2, 16384)) and cap and attention is not None
+    ):
+        raise ValueError("Scan packet exchange requires full 32K checkpoint and attention replay.")
     if cap:
         # Three 4096-channel planes and the 1024-channel B and C bases.
         per_layer = shape[0] * shape[1] * (3 * 4096 + 2 * 1024) * 2
@@ -396,6 +401,7 @@ def install_dense_adjoints(decoder, shape):
             shape,
             mixers[0].mixer.in_proj.base_layer.weight.device,
             resident=resident,
+            spill=spill,
         )
         inputs = tuple(_bind_input(b, shape, tape, i) for i, b in enumerate(mixers))
         if len({id(linear) for linear, _ in inputs}) != len(mixers):
