@@ -213,13 +213,16 @@ class ExpertTape:
             return value
         return self.storage[: self.tokens * INTERMEDIATE].view(self.tokens, INTERMEDIATE)
 
-    def bind(self, layer, normalized, shared):
+    def release_after(self, x):
         if not self.replay or not self.shared:
             raise RuntimeError("Missing expert replay state.")
-        x = _Release.apply(normalized, self)
+        return _Release.apply(x, self)
+
+    def bind(self, layer, inputs, shared):
+        x, gate_input, shared_input = inputs
         flat = x.view(-1, HIDDEN)
         offsets, indices, inverse = self.routes
-        selected = SelectedGate.apply(flat, layer.gate.weight, self.selected, self.ids)
+        selected = SelectedGate.apply(gate_input.view_as(flat), layer.gate.weight, self.selected, self.ids)
         gates = layer._renormalize_topk_weights(selected) * layer.routed_scaling_factor
         weights = _SortedGates.apply(gates, self)
         project = layer._grouped_ffn_from_routes(flat, flat.dtype)
@@ -231,7 +234,9 @@ class ExpertTape:
             routed = rows.join(weights, indices, flat.detach())
             raw = self._projection()
             if (pair := getattr(layer, "_shared_products", None)) is not None:
-                dense, _ = shared_products(x.view_as(flat), shared, pair, replay=True, raw=raw)
+                dense, _ = shared_products(shared_input.view_as(flat), shared, pair, replay=True, raw=raw)
             else:
-                dense = _SharedReplay.apply(x.view_as(flat), shared.up_proj.weight, shared.down_proj.weight, raw)
+                dense = _SharedReplay.apply(
+                    shared_input.view_as(flat), shared.up_proj.weight, shared.down_proj.weight, raw
+                )
         return routed, dense

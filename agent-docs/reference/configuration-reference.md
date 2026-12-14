@@ -197,6 +197,7 @@ Read from the environment (not the YAML); set in the launch command / `.env`. To
 | `HALO_NEMOTRON_QAT_DX_PAIRS` | 0 | Keep both backward banks for this many initial Lightning expert layers and stream the remaining layers in reverse. Requires E4M3-only dense storage and the packed eager replay path. |
 | `HALO_NEMOTRON_QAT_RELU2_GATE` | off | Reconstruct selected gate gradients from the ReLU² adjoint on Lightning QAT, freeing expert output storage. |
 | `HALO_NEMOTRON_QAT_TENSOR_ROUTER` | off | Single-Hopper Lightning QAT only. Score BF16 inputs and gate weights with FP32 tensor-core accumulation and use a six-row input gradient. Near ties can change selection. |
+| `HALO_NEMOTRON_QAT_EXPERT_NORM` | off | Use one kernel for the routed, shared, gate and residual contributions to the frozen Lightning RMSNorm input gradient with checkpoint tapes on a single Hopper. The reduction order can change rounding. |
 | `HALO_NEMOTRON_QAT_SPARSE_ROUTER` | off | Apply only six selected rows of the frozen router during Lightning expert tape backward. |
 | `HALO_NEMOTRON_QAT_FP8` | off | Use the experimental [frozen Lightning QAT](../optimization/low-precision-moe-kernels.md) recipe for frozen routed weights on one H100. |
 | `HALO_NEMOTRON_RESIDENT_W2` | off | Keep more routed down projections on the GPU for 8K, 17K, 18K and 32K token updates under the experimental QAT recipe. |
