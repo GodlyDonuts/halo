@@ -30,6 +30,26 @@ The [EP8 report](evidence/ep8/README.md) covers the official LoRA row at six seq
 
 ![EP8 throughput relative to stock by sequence length](evidence/ep8/ep8-layout.png)
 
+## What happened outside SFT
+
+I wanted to know how much of the work would carry over to the rest of the training pipeline. I timed each stage separately. These experiments used other builds, so none of the ratios below enters the SFT average.
+
+### Tokenization and data preparation
+
+**65.282× tokenizer throughput** still left almost sixteen seconds on the clock. We checked all 104,641,092 token IDs and kept the launch timings next to the operation timings. The separate Unicode-guarded data preparation run reached **7.7358×**. A fresh direct Arrow bake finished in **32 seconds**, down from 71, with all 22,345 packed rows intact.
+
+[![Measured CPU16 tokenizer and data-preparation rates, with launch-to-exit time](evidence/pipeline/pipeline.png)](evidence/pipeline/)
+
+[All CPU16 measurements, clean replays and HyperTok experiments](evidence/pipeline/)
+
+### Preference training
+
+Offline GRPO rose from **2,071 to 2,370 input tokens per second** at the same activation retention. The trainer finished sooner, but startup took back the gain. The complete launches took 129.67 and 130.94 seconds. For SMPO and DPO I isolated the scoring head and its backward pass. The two SMPO windows reached **2.435× and 2.665×**. The synthetic-weight DPO head reached **2.743×**. Full SMPO and DPO step times remain unmeasured.
+
+[![GRPO full updates and separate SMPO and DPO head timings](evidence/preference/preference-h100.png)](evidence/preference/)
+
+[Preference controls, raw timing samples and equality checks](evidence/preference/)
+
 ## Platforms used
 
 [Modal](evidence/modal/README.md) hosted six one-H200 experiments for Mamba validation and batch capacity. Sixteen training launches took 44.06 minutes of process time. The [launcher excerpt](evidence/modal/launcher-excerpt.py) shows the image, storage and GPU configuration. Spheron hosted the single-H100 measurements and eight-H100 work. Hugging Face provided the pinned model, training data and Space, and ran three earlier matched 8K pairs on an H200 through Jobs. GitHub hosts the source and evidence.

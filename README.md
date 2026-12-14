@@ -14,6 +14,26 @@ I wanted to triple training speed on one H100. The hard part was making the gain
 
 [Every EP8 comparison and its code](competition/optimization/sft-step-time/evidence/ep8/) · [Training method and reproduction guide](competition/optimization/sft-step-time/) · [Hardware and partner usage](competition/optimization/sft-step-time/#platforms-used)
 
+## What happened outside SFT
+
+I wanted to know how much of the work would carry over to the rest of the training pipeline. I timed each stage separately. These experiments used other builds, so none of the ratios below enters the SFT average.
+
+### Tokenization and data preparation
+
+**65.282× tokenizer throughput** still left almost sixteen seconds on the clock. We checked all 104,641,092 token IDs and kept the launch timings next to the operation timings. The separate Unicode-guarded data preparation run reached **7.7358×**. A fresh direct Arrow bake finished in **32 seconds**, down from 71, with all 22,345 packed rows intact.
+
+[![Measured CPU16 tokenizer and data-preparation rates, with launch-to-exit time](competition/optimization/sft-step-time/evidence/pipeline/pipeline.png)](competition/optimization/sft-step-time/evidence/pipeline/)
+
+[All CPU16 measurements, clean replays and HyperTok experiments](competition/optimization/sft-step-time/evidence/pipeline/)
+
+### Preference training
+
+Offline GRPO rose from **2,071 to 2,370 input tokens per second** at the same activation retention. The trainer finished sooner, but startup took back the gain. The complete launches took 129.67 and 130.94 seconds. For SMPO and DPO I isolated the scoring head and its backward pass. The two SMPO windows reached **2.435× and 2.665×**. The synthetic-weight DPO head reached **2.743×**. Full SMPO and DPO step times remain unmeasured.
+
+[![GRPO full updates and separate SMPO and DPO head timings](competition/optimization/sft-step-time/evidence/preference/preference-h100.png)](competition/optimization/sft-step-time/evidence/preference/)
+
+[Preference controls, raw timing samples and equality checks](competition/optimization/sft-step-time/evidence/preference/)
+
 ---
 
 <p align="center">

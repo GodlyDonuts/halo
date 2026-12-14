@@ -1,0 +1,533 @@
+{
+  "data-processing": {
+    "reference_report_sha256": "3bcb07994b695c55fcc544d85993326741554418adf6b3f71eecfde5821a7ac5",
+    "result": {
+      "base_commit": "2e91de0e3aab1387d608845ecc3ec119c7924775",
+      "cpus_pinned": [
+        1,
+        3,
+        5,
+        7,
+        9,
+        11,
+        13,
+        15,
+        33,
+        35,
+        37,
+        39,
+        41,
+        43,
+        45,
+        47
+      ],
+      "data_sha256": {
+        "file_sha256": "6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf",
+        "text_sha256": "387c4828c71b4461d730216b73216f3bd748445a3dada02bd49e5a1d554933c5"
+      },
+      "head_commit": "48c5d2d7f57226ce6b71931ef2504f4284dbd9d3",
+      "kit_modified": false,
+      "launch_seconds": 315.4,
+      "method": "data-processing",
+      "model": {
+        "id": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+        "revision": "a9904d24bcc1d289a1950fa9d2b978c47cf903b9"
+      },
+      "points": [
+        {
+          "base_cgroup_cpu_share": null,
+          "base_cpu_share": 0.8379703280545714,
+          "base_fits": true,
+          "base_launch_seconds": 56.6,
+          "base_launches": [
+            {
+              "cgroup_cpu_seconds": null,
+              "cpu_seconds": 560.075,
+              "dir": "/scratch/results-data-processing-workers8-48c5d2d7/nemotron-3.5-lightning-data-processing-cpu16/sample/base-1",
+              "input_rows_per_second": 2400.9603841536614,
+              "launch_seconds": 56.6,
+              "total_s": 41.65
+            },
+            {
+              "cgroup_cpu_seconds": null,
+              "cpu_seconds": 556.238,
+              "dir": "/scratch/results-data-processing-workers8-48c5d2d7/nemotron-3.5-lightning-data-processing-cpu16/sample/base-2",
+              "input_rows_per_second": 2410.393617277701,
+              "launch_seconds": 56.6,
+              "total_s": 41.487
+            },
+            {
+              "cgroup_cpu_seconds": null,
+              "cpu_seconds": 561.25,
+              "dir": "/scratch/results-data-processing-workers8-48c5d2d7/nemotron-3.5-lightning-data-processing-cpu16/sample/base-3",
+              "input_rows_per_second": 2372.817008352316,
+              "launch_seconds": 57.3,
+              "total_s": 42.144
+            }
+          ],
+          "base_rate": 2400.9603841536614,
+          "base_repeats": [
+            2400.9603841536614,
+            2410.393617277701,
+            2372.817008352316
+          ],
+          "checks": {
+            "batch_digests": {
+              "pass": true,
+              "problems": []
+            },
+            "cold_launches": {
+              "base": {
+                "measured_median_s": 41.65,
+                "ratio": 0.997,
+                "warm_up_launch_s": 56.6,
+                "warm_up_s": 41.53
+              },
+              "head": {
+                "measured_median_s": 5.384,
+                "ratio": 0.993,
+                "warm_up_launch_s": 24.6,
+                "warm_up_s": 5.344
+              },
+              "limit": 4.0,
+              "pass": true,
+              "problems": []
+            },
+            "inputs": {
+              "base": {
+                "cpus_pinned": [
+                  1,
+                  3,
+                  5,
+                  7,
+                  9,
+                  11,
+                  13,
+                  15,
+                  33,
+                  35,
+                  37,
+                  39,
+                  41,
+                  43,
+                  45,
+                  47
+                ],
+                "digest_columns": [
+                  "input_ids",
+                  "seq_lengths"
+                ],
+                "sample_sha256": "6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf",
+                "tokenizer_sha256": "09cb931bc995f3c3241983c8f224d7a0ba02a985f529216f32ebc1866f8d6ae1",
+                "workers": 16
+              },
+              "pass": true,
+              "repeats": {}
+            },
+            "whole_launch": {
+              "clock_saved_s": 36.27,
+              "launch_saved_s": 35.4,
+              "margin_s": 18.2,
+              "needed_s": 17.2,
+              "pass": true,
+              "problems": []
+            }
+          },
+          "fit_problems": [],
+          "head_cgroup_cpu_share": null,
+          "head_cpu_share": 0.24207098140305652,
+          "head_fits": true,
+          "head_launch_seconds": 21.2,
+          "head_launches": [
+            {
+              "cgroup_cpu_seconds": null,
+              "cpu_seconds": 20.868,
+              "dir": "/scratch/results-data-processing-workers8-48c5d2d7/nemotron-3.5-lightning-data-processing-cpu16/sample/head-1",
+              "input_rows_per_second": 18660.19779809666,
+              "launch_seconds": 21.2,
+              "total_s": 5.359
+            },
+            {
+              "cgroup_cpu_seconds": null,
+              "cpu_seconds": 20.685,
+              "dir": "/scratch/results-data-processing-workers8-48c5d2d7/nemotron-3.5-lightning-data-processing-cpu16/sample/head-2",
+              "input_rows_per_second": 18573.551263001485,
+              "launch_seconds": 21.3,
+              "total_s": 5.384
+            },
+            {
+              "cgroup_cpu_seconds": null,
+              "cpu_seconds": 21.035,
+              "dir": "/scratch/results-data-processing-workers8-48c5d2d7/nemotron-3.5-lightning-data-processing-cpu16/sample/head-3",
+              "input_rows_per_second": 18412.815319462345,
+              "launch_seconds": 21.2,
+              "total_s": 5.431
+            }
+          ],
+          "head_rate": 18573.551263001485,
+          "head_repeats": [
+            18660.19779809666,
+            18573.551263001485,
+            18412.815319462345
+          ],
+          "key": "sample",
+          "noise_margin": 0.02663814529934292,
+          "point": "whole sample",
+          "speedup": 7.735884101040119,
+          "within_noise": false
+        }
+      ],
+      "points_complete": true,
+      "repeats": 3,
+      "row": "nemotron-3.5-lightning-data-processing-cpu16",
+      "unit": "rows",
+      "verdict": {
+        "failed": [],
+        "gain": 7.735884101040119,
+        "pass": true,
+        "points_fit_on_head_only": [],
+        "points_measured": 1,
+        "points_outside_noise": 1
+      },
+      "wall_seconds": 338.4
+    },
+    "source_receipt": "competition/optimization/evidence/data-processing-workers8-h100/result.json",
+    "source_receipt_sha256": "3a542b070d86e6f8765526971bf79b8bcb3259086cc2f61d9ffbc744f05c2969"
+  },
+  "direct_arrow_clean_bake": {
+    "base": {
+      "clean_launch_wall_seconds": 71,
+      "config_sha256": "b729befafe356f10e2a046ec98e6f77d0c43460c8ac84dce3b0d3618c4353a7e",
+      "content_sha256": "5e066c2e6325bb9d74d66313037e484b999a13a1860f718d45a9566c72d66486",
+      "cpu_seconds": 572.797,
+      "cpus_pinned": [
+        17,
+        19,
+        21,
+        23,
+        25,
+        27,
+        29,
+        31,
+        49,
+        51,
+        53,
+        55,
+        57,
+        59,
+        61,
+        63
+      ],
+      "digest_columns": [
+        "input_ids",
+        "seq_lengths"
+      ],
+      "halo_commit": "2e91de0e3aab1387d608845ecc3ec119c7924775",
+      "input_rows": 100000,
+      "input_rows_per_second": 2341.426865531855,
+      "output_columns": [
+        "input_ids",
+        "seq_lengths"
+      ],
+      "output_rows": 22345,
+      "output_tokens": 91192683,
+      "output_tokens_per_second": 2135186.3396287053,
+      "tokenizer_sha256": "09cb931bc995f3c3241983c8f224d7a0ba02a985f529216f32ebc1866f8d6ae1"
+    },
+    "command": "python scripts/benchmarks/reference/compare.py measure nemotron-3.5-lightning-data-processing-cpu16",
+    "head": {
+      "clean_launch_wall_seconds": 32,
+      "config_sha256": "b729befafe356f10e2a046ec98e6f77d0c43460c8ac84dce3b0d3618c4353a7e",
+      "content_sha256": "5e066c2e6325bb9d74d66313037e484b999a13a1860f718d45a9566c72d66486",
+      "cpu_seconds": 14.809,
+      "cpus_pinned": [
+        17,
+        19,
+        21,
+        23,
+        25,
+        27,
+        29,
+        31,
+        49,
+        51,
+        53,
+        55,
+        57,
+        59,
+        61,
+        63
+      ],
+      "digest_columns": [
+        "input_ids",
+        "seq_lengths"
+      ],
+      "halo_commit": "30bf30fbedd2c8b8658bce7f352168b688738036",
+      "input_rows": 100000,
+      "input_rows_per_second": 22381.378692927483,
+      "output_columns": [
+        "input_ids",
+        "seq_lengths"
+      ],
+      "output_rows": 22345,
+      "output_tokens": 91192683,
+      "output_tokens_per_second": 20409625.278024223,
+      "tokenizer_sha256": "09cb931bc995f3c3241983c8f224d7a0ba02a985f529216f32ebc1866f8d6ae1"
+    },
+    "image": "public.ecr.aws/whitecircle/halo@sha256:aaeab65bf047504335f83964f88e41575e0d7d4b7e3562392b68f297701425c5",
+    "row": "nemotron-3.5-lightning-data-processing-cpu16",
+    "same_digests": true,
+    "source_receipt": "competition/optimization/evidence/tokenization-direct-arrow-official-h100/end-to-end-bake.json",
+    "source_receipt_sha256": "019cfda15bed928ed13c995c96343be7db3d582ab092e5bd2aa1fcf27b5ae82b"
+  },
+  "hypertok_development": {
+    "capped_parquet_and_chat": {
+      "clock_excerpt": "## 3. Matched Interleaved 5-Repeat 8-vCPU VM Benchmarks\n\n| Engine & Workload (8T) | Baseline (W118 / W112) | Wave-127 (Capped Early-Stop) | Speedup | Parity |\n|---|---:|---:|---:|---|\n| **`hypertok_parquet_pack_arrow_chunked`** (ZSTD FineWeb `70,622` rows, `179.29M` packed tok, `44,339` bins) | `291.91 ms` (`614.2 M tok/s`) | **`252.21 ms` (`710.9 M tok/s`, best `240.1 ms` / `746.7 M tok/s`)** | **`1.16\u00d7`** | **`pa.Table.equals=True`**, SHA-256 `636db1aefde67164` |\n| **`hypertok_chat_pack_arrow_chunked`** (2,000 long 13-turn SFT convs truncated to `4096`, `8.19M` packed tok, `2,000` bins) | `107.49 ms` (`76.2 M tok/s`) | **`31.48 ms` (`260.3 M tok/s`, best `17.6 ms` / `465.5 M tok/s`)** | **`3.42\u00d7`** | **`pa.Table.equals=True`** (`input_ids`, `-100` `labels`, `position_ids`) |\n",
+      "hardware": "local AVX2 Xeon VM, eight vCPUs; no GPU timing",
+      "source_receipt_sha256": "51c6be4fc502df4c08ba716e47ccd29c49f10f90e833dda1e207d3dcd87c33bd",
+      "source_revision": "82df430ef33e7e532029b98a988829518053a7c7"
+    },
+    "windowed_bfd": {
+      "clock_excerpt": "## 3. Matched Interleaved 5-Repeat 8-vCPU VM Benchmark\n\nDataset: the local ZSTD fixture (`66.5 MB` ZSTD Parquet, `277.9 MB` raw UTF-8, `70,622` rows, `179,294,119` packed tokens, `44,459` BFD-4096 bins):\n\n| Threads | Wave-110 (`pack_halo_arrow_windowed`) | Wave-121 (Persistent Scratch + `len_l1` + Capped BPE) | Speedup vs W110 | Cumulative vs W93 (`335.12 ms`) |\n|---:|---:|---:|---:|---:|\n| **1T** | `1,465.17 ms` (`122.4 M tok/s`) | **`1,146.76 ms` (`156.3 M tok/s`)** | **`1.28\u00d7`** | \u2014 |\n| **8T** | `204.29 ms` (`877.7 M tok/s`) | **`155.77 ms` (`1,151.0 M tok/s`, best `151.8 ms` / `1,181.1 M tok/s`)** | **`1.31\u00d7`** | **`2.15\u00d7`** |\n",
+      "hardware": "local AVX2 Xeon VM, eight vCPUs; no GPU timing",
+      "source_receipt_sha256": "c33e28265f57a10923ae880230a45cfd9b44f87997d69e6cd2efd7c189759ba4",
+      "source_revision": "174c208b8bbe24276c8049d467a381de0fd020f7"
+    }
+  },
+  "hypertok_independent_correctness": {
+    "result": {
+      "blocks": 391,
+      "cached_eos": 11,
+      "different_windows": [],
+      "documents": 100000,
+      "eos": 11,
+      "matched": 391,
+      "packed": {
+        "content_sha256": "5e066c2e6325bb9d74d66313037e484b999a13a1860f718d45a9566c72d66486",
+        "rows": 22345,
+        "tokens": 91192683
+      },
+      "sample_sha256": "6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf",
+      "scope": "Local correctness only",
+      "source": {
+        "hypertok_arrow.c": "babb2ed4042651ef2ba9e1613bda3336168d4f3458bd55243a085f7f6cc1cf0a",
+        "hypertok_bpe.c": "81c5bdc47e08dc164d7c05022d006346201ee2ab9cd841571cf6dfab07a49647",
+        "hypertok_chat_dataproc.c": "3d1791ed0596ca8122c5c964dcf70eab040917b69e8d812d955fced1b89fcce3",
+        "hypertok_dataproc.c": "c2bd5493f2a59d6b9528c346dbed640890f4d0c93fb06fc83903d4ea38471c3d",
+        "hypertok_dataproc_py.py": "e7b7d4a950641ff2580d31ab21ea0dbe6fb8d2d5c26e58ff944fd36b3d3e96d0",
+        "hypertok_fast_save.py": "145d1d7ffbec0381a8b9c022fb84eafe64f977fd0ef659fd2cd859419c48f9a2",
+        "hypertok_parquet_stream.c": "c46b062ed9412a51e1dced0c456a234a04b1a75e774a8ee7149139c51e053f14",
+        "hypertok_runtime.py": "35efd4f3428b7ce430a9786bacc79671366145159106789cb4e7b737eb31e404",
+        "hypertok_ucat.zlib": "632982f2e76470f23cafadcf370b193607eeacd9ab50ce86669125385e9aa492"
+      },
+      "tokens": {
+        "actual": "f6aa78075f564e8613b6ae08cf685a05d70a7bf597e2ace2ef23305636bce804",
+        "expected": "f6aa78075f564e8613b6ae08cf685a05d70a7bf597e2ace2ef23305636bce804",
+        "size": 104641092
+      },
+      "trl": {
+        "content_sha256": "5e066c2e6325bb9d74d66313037e484b999a13a1860f718d45a9566c72d66486",
+        "rows": 22345,
+        "tokens": 91192683
+      },
+      "warm_equal": true,
+      "window": 1000
+    },
+    "source_receipt": "competition/optimization/evidence/nemotron-native-library-h100/arrow-handoff/verified-arrow/checked.json",
+    "source_receipt_sha256": "9c054a438097657ec06210be8851bbdd684dc2768a8d66c006902b2f85d68953"
+  },
+  "tokenization": {
+    "reference_report_sha256": "9937a0f9dd4cfc01800a7548ac3b07ec0fbf181e388510f9011c5380ccc74fe0",
+    "result": {
+      "base_commit": "2e91de0e3aab1387d608845ecc3ec119c7924775",
+      "cpus_pinned": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "data_sha256": {
+        "file_sha256": "6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf",
+        "text_sha256": "387c4828c71b4461d730216b73216f3bd748445a3dada02bd49e5a1d554933c5"
+      },
+      "head_commit": "1dd4e11281068073b3964eaed13c871124b85a25",
+      "kit_modified": false,
+      "launch_seconds": 268.3,
+      "method": "tokenization",
+      "model": {
+        "id": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+        "revision": "a9904d24bcc1d289a1950fa9d2b978c47cf903b9"
+      },
+      "points": [
+        {
+          "base_cgroup_cpu_share": null,
+          "base_cpu_share": 0.8202836439507147,
+          "base_fits": true,
+          "base_launch_seconds": 51.3,
+          "base_launches": [
+            {
+              "cgroup_cpu_seconds": null,
+              "cpu_seconds": 467.67,
+              "dir": "/job/official/results/sample/base-1",
+              "launch_seconds": 51.2,
+              "tokenize_s": 35.523,
+              "tokens_per_second": 2945699.364116604
+            },
+            {
+              "cgroup_cpu_seconds": null,
+              "cpu_seconds": 465.892,
+              "dir": "/job/official/results/sample/base-2",
+              "launch_seconds": 51.6,
+              "tokenize_s": 35.921,
+              "tokens_per_second": 2913051.330223139
+            },
+            {
+              "cgroup_cpu_seconds": null,
+              "cpu_seconds": 465.488,
+              "dir": "/job/official/results/sample/base-3",
+              "launch_seconds": 51.3,
+              "tokenize_s": 35.467,
+              "tokens_per_second": 2950400.325484944
+            }
+          ],
+          "base_rate": 2945699.364116604,
+          "base_repeats": [
+            2945699.364116604,
+            2913051.330223139,
+            2950400.325484944
+          ],
+          "checks": {
+            "batch_digests": {
+              "pass": true,
+              "problems": []
+            },
+            "cold_launches": {
+              "base": {
+                "measured_median_s": 35.523,
+                "ratio": 0.983,
+                "warm_up_launch_s": 50.7,
+                "warm_up_s": 34.935
+              },
+              "head": {
+                "measured_median_s": 0.544,
+                "ratio": 1.013,
+                "warm_up_launch_s": 15.7,
+                "warm_up_s": 0.551
+              },
+              "limit": 4.0,
+              "pass": true,
+              "problems": []
+            },
+            "inputs": {
+              "base": {
+                "cpus_pinned": [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  8,
+                  9,
+                  10,
+                  11,
+                  12,
+                  13,
+                  14,
+                  15
+                ],
+                "digest_columns": [
+                  "input_ids"
+                ],
+                "sample_sha256": "6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf",
+                "tokenizer_sha256": "09cb931bc995f3c3241983c8f224d7a0ba02a985f529216f32ebc1866f8d6ae1",
+                "workers": 16
+              },
+              "pass": true,
+              "repeats": {}
+            },
+            "whole_launch": {
+              "clock_saved_s": 34.98,
+              "launch_saved_s": 35.4,
+              "margin_s": 19.17,
+              "needed_s": 16.23,
+              "pass": true,
+              "problems": []
+            }
+          },
+          "fit_problems": [],
+          "head_cgroup_cpu_share": null,
+          "head_cpu_share": 0.7176011029411765,
+          "head_fits": true,
+          "head_launch_seconds": 15.9,
+          "head_launches": [
+            {
+              "cgroup_cpu_seconds": null,
+              "cpu_seconds": 6.27,
+              "dir": "/job/official/results/sample/head-1",
+              "launch_seconds": 15.9,
+              "tokenize_s": 0.542,
+              "tokens_per_second": 193149610.05189148
+            },
+            {
+              "cgroup_cpu_seconds": null,
+              "cpu_seconds": 6.246,
+              "dir": "/job/official/results/sample/head-2",
+              "launch_seconds": 16.0,
+              "tokenize_s": 0.544,
+              "tokens_per_second": 192301574.94450513
+            },
+            {
+              "cgroup_cpu_seconds": null,
+              "cpu_seconds": 6.244,
+              "dir": "/job/official/results/sample/head-3",
+              "launch_seconds": 15.9,
+              "tokenize_s": 0.551,
+              "tokens_per_second": 190047263.6473911
+            }
+          ],
+          "head_rate": 192301574.94450513,
+          "head_repeats": [
+            193149610.05189148,
+            192301574.94450513,
+            190047263.6473911
+          ],
+          "key": "sample",
+          "noise_margin": 0.030986421325287495,
+          "point": "whole sample",
+          "speedup": 65.28214565513719,
+          "within_noise": false
+        }
+      ],
+      "points_complete": true,
+      "repeats": 3,
+      "row": "nemotron-3.5-lightning-tokenization-cpu16",
+      "unit": "text-tokens",
+      "verdict": {
+        "failed": [],
+        "gain": 65.28214565513721,
+        "pass": true,
+        "points_fit_on_head_only": [],
+        "points_measured": 1,
+        "points_outside_noise": 1
+      },
+      "wall_seconds": 336.2
+    },
+    "source_receipt": "competition/optimization/evidence/nemotron-native-library-h100/result.json",
+    "source_receipt_sha256": "7e5e6293e1cd41d284cbca9cb781c0658bc47cc3b8d5bf5b9b660c3a5197e0da"
+  }
+}

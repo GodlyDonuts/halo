@@ -20,13 +20,17 @@ The largest absolute mean loss change was **0.3503214%** and the largest mean gr
 
 [EP8](optimization/sft-step-time/evidence/ep8/) reaches 6.9309× at 1K and 3.2414× at 8K, batch one per GPU. The six lengths use separate builds and do not enter the EP1 result. [Modal](optimization/sft-step-time/evidence/modal/) hosted the earlier Mamba and batch-capacity experiments.
 
+## Additional measurements
+
+[Tokenization and data processing](optimization/sft-step-time/evidence/pipeline/) reached 65.282× and 7.7358× on their own CPU16 clocks. The [preference report](optimization/sft-step-time/evidence/preference/) covers full offline GRPO updates and isolated SMPO and DPO heads. These results come from separate builds.
+
 ## Reproduction
 
 The public fork branch is `submit/opt-nemotron`. Run the [manifest command](submission.yaml) from either clean checkout in the public Halo Hopper image. It selects 4K × 4. The [reproduction guide](optimization/sft-step-time/) describes the eleven layouts and archived checks. The [public reproduction](optimization/sft-step-time/evidence/h100/public-check.tar.gz) reached 4.4344×.
 
 ## Reuse
 
-We adapted @achen2089’s idea of selecting supervised rows for the loss and Profilist’s ideas for scan replay, gate-gradient placement and gradient-norm reduction to our Hopper kernels. The [guide](optimization/sft-step-time/#research-references) records the source revisions. [Public writeup](https://huggingface.co/spaces/Godlydonuts/halo-nemotron-final)
+We adapted @achen2089’s idea of selecting supervised rows for the loss and Profilist’s ideas for scan replay, gate-gradient placement and gradient-norm reduction to our Hopper kernels. The supplementary experiments credit CETRIS for tokenization and Droptops for the completion-only scoring idea. [Public writeup](https://huggingface.co/spaces/Godlydonuts/halo-nemotron-final)
 
 ## Acknowledgment
 
