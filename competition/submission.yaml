@@ -34,7 +34,7 @@ partner_tracks: ["modal"]
 title: "Nemotron Lightning SFT on one H100 SXM with additional eight-GPU experiments"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Native Halo E4M3 frozen weights, grouped expert projections, fused Mamba kernels and memory-aware replay reduce complete SFT update time."
+description: "We support EP8 on eight H100 GPUs through the included expert-parallel launch variants, alongside the primary EP1 build. Native Halo E4M3 frozen weights, grouped expert projections, fused Mamba kernels and memory-aware replay reduce complete SFT update time."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it

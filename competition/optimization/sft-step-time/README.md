@@ -26,6 +26,8 @@ Every primary point is a single pair under the organizer FAQ guidance. The stand
 
 ## Eight H100s
 
+**We support EP8 on eight H100 GPUs.** The [EP8 package](evidence/ep8/) includes the launch scripts, runtime variants and measured batch-one results from 1K through 32K. The primary EP1 command runs on one H100.
+
 The [EP8 report](evidence/ep8/README.md) covers the official LoRA row at six sequence lengths, batch one on each rank. It includes fresh pair commands, each source overlay, the other tested variants and the run logs. At 4K, the IPC path reached 2.9904×. At 8K, it reached 2.7937× while the Mamba and shared graphs reached 3.2414×. With the shared feed-forward weights resident in E4M3, 16K reached 3.0366× and 32K reached 2.5697×. The archive gives all 20 matched comparisons, including the slower variants. The [earlier EP8 branch](https://github.com/GodlyDonuts/halo/commit/2da8735889f4c49ba9c5691450b2969c8d9e3b79) documents a separate 8K comparison.
 
 ![EP8 throughput relative to stock by sequence length](evidence/ep8/ep8-layout.png)

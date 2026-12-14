@@ -2,6 +2,8 @@
 
 # Nemotron Lightning SFT
 
+**We support EP8 on eight H100 GPUs.** The [EP8 package](competition/optimization/sft-step-time/evidence/ep8/) includes the launch scripts, runtime variants and measured batch-one results from 1K through 32K. The primary EP1 command runs on one H100.
+
 [Interactive field notes](https://huggingface.co/spaces/Godlydonuts/halo-nemotron-final) · [Submission](competition/SUBMISSION.md) · [Reproduce](competition/submission.yaml) · [Raw measurements](competition/optimization/sft-step-time/evidence/h100/results.md) · [Modal experiments](competition/optimization/sft-step-time/evidence/modal/)
 
 I wanted to triple training speed on one H100. The hard part was making the gains survive the jump from a single short conversation to a batch that nearly filled the GPU. At 1K, launching the work mattered. At 32K, I had to decide which activations were worth keeping for backward.

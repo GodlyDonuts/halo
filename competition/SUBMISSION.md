@@ -18,6 +18,8 @@ The largest absolute mean loss change was **0.3503214%** and the largest mean gr
 
 ## Eight GPUs and partner work
 
+**We support EP8 on eight H100 GPUs.** The [EP8 package](optimization/sft-step-time/evidence/ep8/) includes the launch scripts, runtime variants and measured batch-one results from 1K through 32K. The primary EP1 command runs on one H100.
+
 [EP8](optimization/sft-step-time/evidence/ep8/) reaches 6.9309× at 1K, 3.2414× at 8K and 2.5697× at 32K, batch one per GPU. The six lengths use separate builds and do not enter the EP1 result. [Modal](optimization/sft-step-time/evidence/modal/) hosted the earlier Mamba and batch-capacity experiments.
 
 ## Additional measurements
