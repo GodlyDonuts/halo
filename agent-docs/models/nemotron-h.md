@@ -295,7 +295,7 @@ The experimental `HALO_NEMOTRON_QAT_SPLIT_CONV=1` path keeps both adapter projec
 The packed gradient epilogue reads a mask word per row fragment. It decodes
 adjacent keep bits as a pair of BF16 multipliers. This leaves Philox order
 and dropout scaling unchanged. With E4M3 dense storage and graph adapters
-the 2K batch-one schedule retains all 46 expert input-gradient banks. At
+the 1K and 2K batch-one schedules retain all 46 expert input-gradient banks. At
 4K batch one it retains 32 banks and transposes the other 14 inside TMA.
 
 For a fixed Lightning EP1 QAT decoder, `HALO_NEMOTRON_QAT_STATIC_STEP=1` reuses the

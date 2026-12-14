@@ -29,12 +29,28 @@ Three optional switches alter the order of arithmetic on this single-rank recipe
   eager mixer releases both 4,096-wide BF16 operands after forward.
 - `HALO_NEMOTRON_QAT_COMPACT_SCAN=1` requires this packed prefix path. The reverse scan reads the packed BF16 history used by the basis gradient. The unconsumed terminal state disappears. Both scan projections, their shared norm gradient and the diagonal input gradient cross kernel boundaries in BF16. Recurrence, prefix rates, products and norm reductions accumulate in FP32. This changes rounding and needs a loss comparison against stock.
 - `HALO_NEMOTRON_QAT_SHARED_DY=1` requires the QAT ReLU² gate path. The W2 adjoint loads one E4M3 token gradient in expert order and multiplies its dequantization scale by the positive route gate. This uses a sixth of the code and scale storage. It skips the BF16 rounding of the weighted gradient before quantization. LoRA still consumes the original weighted gradients, and loss must be checked against the original trainer.
-- `HALO_NEMOTRON_QAT_GRAPH_A=1` targets single-rank Lightning at batch one, 2K and 4K, with rank-32 adapters, full retention and FP8 Mamba mode 3. Both A products read the native Philox stream and store packed masks. During CUDA graph capture the kernel reads the generator addresses on replay to obtain fresh random words. The A adjoint reconstructs the dropped inputs on the B schedule. The W2 input adjoint applies the ReLU² derivative. The memory saved holds additional transposed frozen banks. This path excludes the checkpointed expert tape.
+- `HALO_NEMOTRON_QAT_GRAPH_A=1` targets single-rank Lightning at batch one, 1K, 2K and 4K, with rank-32 adapters, full retention and FP8 Mamba mode 3. Both A products read the native Philox stream and store packed masks. During CUDA graph capture the kernel reads the generator addresses on replay to obtain fresh random words. The A adjoint reconstructs the dropped inputs on the B schedule. The W2 input adjoint applies the ReLU² derivative. The memory saved holds additional transposed frozen banks. This path excludes the checkpointed expert tape.
 - `HALO_NEMOTRON_QAT_DENSE_STORAGE=1` registers the exact forward E4M3 codes as the frozen parameters after both directions warm. This releases the BF16 source across all 46 Mamba and 46 shared projections. The transpose, FP32 scale and BF16 adapters are unchanged. Use the original public checkpoint for reload. Only adapter saves are supported, with no merge into frozen weights.
 - `HALO_NEMOTRON_QAT_DENSE_MASK=1` stores one mask bit for each BF16 input to both dense Mamba
   adapters. The existing input adjoint reads the bits while forming the rank-32 gradient. It uses
   the Torch generator in eager mode and CUDA graphs. Both QAT projections must use rank-32 input
-  adjoints on a single H100 SXM. No-grad checkpoint forwards still call PEFT's native dropout.
+  adjoints on a single H100 SXM. By default, the checkpoint forward calls the PEFT dropout module.
+- `HALO_NEMOTRON_QAT_ATTENTION_MASK=1` extends the mask and residual kernels to all four
+  projections in each of the six attention layers. Each projection keeps an independent Philox
+  reservation. The base gradient uses BF16 even for an output shape also present in Mamba.
+  Joining gradients inside each projection can change the order of BF16 additions across branches.
+- `HALO_NEMOTRON_QAT_COLD_MAMBA=1` fuses eager dropout and the rank-32 input product in
+  checkpoint forwards on 16,384, 17,408, 18,432 or 32,768 tokens. The first call per adapter layout
+  checks the full BF16 output and the RNG advance against native dropout. Later calls keep the
+  decisions in registers. Hooks preserve the ordinary module calls. Backward replay still produces
+  the packed mask for the input gradient. With packed attention the same forward applies to those
+  adapters on checkpointed blocks.
+- `HALO_NEMOTRON_QAT_HEAD` accepts 1 or 2 for a frozen Lightning output head with an E4M3
+  gradient product. Mode 1 keeps BF16 logits and mode 2 uses E4M3 operands for both products.
+  Modes 3 and 4 use the respective logits but handle the target gradient separately. They scale the
+  non-target probabilities by a per-row upper bound, run the E4M3 product and add the BF16 target
+  weight times the signed target coefficient. The loss reduction uses FP32. Quantization changes
+  gradients, so compare the loss and gradient norms throughout the run.
 - `HALO_NEMOTRON_QAT_WIDE_PACKET=1` uses paired BF16 activation, dropout and a 64-column K tile in
   the two routed rank-32 input adapters. It requires the short graphed adapters or both cold adapters
   with expert tape on one H100 SXM. The native Philox reservation and ten rounds are unchanged.

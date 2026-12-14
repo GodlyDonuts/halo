@@ -123,11 +123,11 @@ def _workspace(device):
 
 def _block(x, targets, weight, plan, work, loss, correct):
     m = x.size(0)
-    if plan.forward is None:
+    if plan.logit_bank is None:
         score = torch.mm(x, weight.t())
     else:
         values, scales = encode(x, True)
-        score = _product(values, scales, *plan.forward)
+        score = _product(values, scales, *plan.logit_bank)
     maxima, sums, positions, stats, factors, grad = work
     n = _VOCAB // _TILE
     _stats[(m * n,)](score, maxima, sums, positions, _TILE, num_warps=8)
@@ -192,11 +192,11 @@ class _Head:
             raise ValueError("Expected a new frozen BF16 Lightning head on Hopper.")
         self.version = weight._version
         self.ptr = weight.data_ptr()
-        self.forward = None
+        self.logit_bank = None
         self.split = mode >= 3
         if mode in (2, 4):
             codes, scales = encode(weight, True)
-            self.forward = codes, scales.t()
+            self.logit_bank = codes, scales.t()
         distance = weight.abs().amax(dim=0).float().clamp_min_(1e-30).mul_(1 / 448.0)
         bank = torch.empty((_WIDTH, _VOCAB), dtype=torch.float8_e4m3fn, device=weight.device)
         _transpose_weight[(_VOCAB // 64, _WIDTH // 64)](weight, distance, bank, 64, 64, num_warps=4)
@@ -219,7 +219,7 @@ class _Head:
             raise RuntimeError("A frozen Lightning output weight changed after native QAT setup.")
         if not self.used:
             logger.info(
-                "Lightning used the frozen vocabulary QAT gradient with E4M3 forward=%s.", self.forward is not None
+                "Lightning used the frozen vocabulary QAT gradient with E4M3 forward=%s.", self.logit_bank is not None
             )
             self.used = True
 
