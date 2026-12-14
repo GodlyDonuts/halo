@@ -155,7 +155,8 @@ final_review: true
 #   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
-trajectories: []
+trajectories:
+  - "competition/optimization/trajectories/opt-nemotron-trajectories.tar.gz"
 builds_on:
   - "Gigatoken 0.9.0 (https://github.com/marcelroed/gigatoken), MIT"
   - "Hugging Face Tokenizers 0.23.1 (https://github.com/huggingface/tokenizers/tree/v0.23.1)"       # anyone else's published work you reused. You only get credit for what you add on top.
@@ -174,6 +175,15 @@ artifacts:
   - "competition/optimization/evidence/tokenization-direct-arrow-integration-h100/parity-summary.json"
   - "competition/optimization/evidence/tokenization-direct-arrow-transfer-h100/transfer-summary.json"
   - "competition/optimization/evidence/tokenization-unicode-selective-h100/independent-unicode-parity.json"
+  - "competition/optimization/evidence/tokenization-direct-arrow-official-h100/result.json"
+  - "competition/optimization/evidence/tokenization-direct-arrow-official-h100/launches.tar.gz"
+  - "competition/optimization/evidence/tokenization-direct-arrow-official-h100/clean-launches.tar.gz"
+  - "competition/optimization/evidence/tokenization-direct-arrow-official-h100/clean-reproduction.json"
+  - "competition/optimization/evidence/tokenization-direct-arrow-official-h100/end-to-end-bake.json"
+  - "competition/optimization/evidence/tokenization-direct-arrow-second-host-h100/result.json"
+  - "competition/optimization/evidence/tokenization-direct-arrow-second-host-h100/launches.tar.gz"
+  - "competition/optimization/evidence/tokenization-direct-arrow-second-host-h100/artifact-sha256.json"
+  - "competition/optimization/trajectories/verification.json"
 agents: [{name: "Codex", model: "GPT-6"}]
 notes: "The reference row requests 16 workers and pins 16 CPUs. The packed-text map uses up to eight workers. In single-rank scratch bakes forked workers write contiguous Arrow shards."           # free form: anything else the judges should know
 limitations: "Measured packed raw-text tokenization on 16 pinned CPU cores on one H100 host."     # free form: where it does not help, what it costs, what you did not test

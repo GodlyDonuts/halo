@@ -21,7 +21,7 @@ Halo reads Arrow UTF-8 buffers with the pinned Gigatoken encoder and uses token 
 python scripts/benchmarks/reference/compare.py measure nemotron-3.5-lightning-tokenization-cpu16
 ```
 
-The candidate completed the clean-cache command within 1.05 minutes and matched stock. [Official qualification](optimization/evidence/tokenization-direct-arrow-official-h100/qualification.json)
+The candidate completed the clean-cache command within 1.05 minutes and matched stock. [Clean-cache reproduction](optimization/evidence/tokenization-direct-arrow-official-h100/clean-reproduction.json)
 
 ## Materials and scope
 
@@ -35,3 +35,5 @@ https://huggingface.co/spaces/Godlydonuts/halo-nemotron-final
 ## Acknowledgment
 
 Rules read and accepted by @GodlyDonuts on December 3, 2026. Extended cutoff: December 13, 11:59 PM Pacific / December 14, 2:59 AM Eastern.
+
+The public manifest includes the sanitized, verified trajectory archive and raw paired benchmark launches.
