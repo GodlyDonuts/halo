@@ -194,9 +194,9 @@ def _persistent_b_vjp(
 
 def routed_row_tile_ends(offsets, *, sorted_experts=False):
     """Map the common 64-row tiles to Lightning experts including empty groups."""
-    rows = offsets.numel() * (2 if sorted_experts else 1)
+    rows = _EXPERTS * (2 if sorted_experts else 1)
     row_tiles = torch.empty(rows, dtype=offsets.dtype, device=offsets.device)
-    _row_tile_ends[(1,)](offsets, row_tiles, offsets.numel(), _ROW_TILE, sorted_experts)
+    _row_tile_ends[(1,)](offsets, row_tiles, _EXPERTS, _ROW_TILE, sorted_experts)
     return row_tiles
 
 
@@ -228,9 +228,8 @@ def _short_a_weight(source, grad, offsets, schedule):
     return result
 
 
-def _launch(dy, adapter, hidden, offsets, ctas, *, sorted_experts=False, tokens=None, gates=None, dropped=None, row_tiles=None):
-    if row_tiles is None:
-        row_tiles = routed_row_tile_ends(offsets, sorted_experts=sorted_experts)
+def _launch(dy, adapter, hidden, offsets, ctas, *, sorted_experts=False, tokens=None, gates=None, dropped=None):
+    row_tiles = routed_row_tile_ends(offsets, sorted_experts=sorted_experts)
     grad_hidden = torch.empty_like(hidden)
     grad_adapter = torch.empty_like(adapter)
     _persistent_b_vjp[(ctas,)](
@@ -244,7 +243,7 @@ def _launch(dy, adapter, hidden, offsets, ctas, *, sorted_experts=False, tokens=
         grad_hidden,
         grad_adapter,
         dy.size(1),
-        offsets.numel(),
+        _EXPERTS,
         _RANK,
         _ROW_TILE,
         _WIDTH_TILE,
@@ -255,7 +254,7 @@ def _launch(dy, adapter, hidden, offsets, ctas, *, sorted_experts=False, tokens=
         num_stages=_STAGES,
         enable_fp_fusion=False,
     )
-    if QAT_GRAPH_A and sorted_experts and offsets.numel() == _EXPERTS:
+    if QAT_GRAPH_A and sorted_experts:
         return grad_hidden, grad_adapter, row_tiles
     if dropped is not None:
         return grad_hidden, grad_adapter, _short_a_weight(dropped, grad_hidden, offsets, row_tiles)
@@ -302,7 +301,7 @@ def routed_up_b_adjoint(dy, adapter, hidden, offsets, *, dropped=None):
     wide = use_wide_routed_b_adjoint(dy)
     short = use_short_routed_adjoint(dy)
     if QAT_GRAPH_A:
-        if not short or dropped is not None or dy.size(0) not in (12288, 24576):
+        if not short or dropped is not None or dy.size(0) not in (6144, 12288, 24576):
             raise ValueError("Graph adapters require a packed mask on the retained short route.")
     elif short:
         if (
@@ -364,19 +363,3 @@ def warm_routed_up_b_adjoint(device):
                 dropped = torch.zeros((_ROW_TILE, sum(_WIDE_WIDTHS) - width), **kwargs)
             _launch(dy, adapter, hidden, offsets, ctas, sorted_experts=sorted_experts, dropped=dropped)
     _warmed_grids[device] = ctas
-
-
-def local_adapter_b_gradients(dy, adapter, hidden, offsets, schedule):
-    """Share the forward row prefix and consume unscaled dY for both rank-local B products."""
-    if (
-        dy.ndim != 2
-        or dy.size(1) not in _WIDE_WIDTHS
-        or adapter.shape != (16, 32, dy.size(1))
-        or hidden.shape != (dy.size(0), 32)
-        or schedule.shape != (32,)
-        or offsets.shape != (16,)
-        or dy.dtype != torch.bfloat16
-        or not dy.is_contiguous()
-    ):
-        raise RuntimeError("Invalid Lightning rank-local B operands.")
-    return _launch(dy, adapter, hidden, offsets, 132 * _CTAS_PER_SM, sorted_experts=True, row_tiles=schedule)

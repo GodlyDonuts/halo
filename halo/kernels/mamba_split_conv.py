@@ -8,7 +8,18 @@ import triton
 import triton.language as tl
 from torch.autograd.function import once_differentiable
 
+from halo.env import env_flag
+
 logger = logging.getLogger(__name__)
+GATE_VIEW = env_flag("HALO_NEMOTRON_QAT_GATE_VIEW")
+if GATE_VIEW and not all(
+    (
+        env_flag("HALO_NEMOTRON_QAT_SPLIT_CONV"),
+        env_flag("HALO_NEMOTRON_MAMBA_SCAN_NORM"),
+        env_flag("HALO_NEMOTRON_QAT_FP8"),
+    )
+):
+    raise ValueError("Direct Lightning gate gradients require the frozen QAT split convolution and scan norm.")
 _warmed: set[torch.device] = set()
 
 # Each token contains a gate, three convolved fields and the time step.
@@ -94,12 +105,44 @@ def _projected_dx(x, w, bias, gate, hidden, b, c, dt, out, length, rows: tl.cons
         _window(x + base * 10304, dy, w, bias, dest, row, ch, length, width, rows, block)
     else:
         rr = row + tl.arange(0, rows)[:, None]
-        if ch < 10240:
+        if gate is not None:
             col = ch - 6144 + tl.arange(0, block)[None, :]
-            tl.store(dest + rr * 10304 + col, tl.load(gate + (base + rr) * 4096 + col))
-        else:
-            cc = tl.arange(0, 64)[None, :]
-            tl.store(dest + rr * 10304 + 10240 + cc, tl.load(dt + (base + rr) * 64 + cc))
+            if ch < 10240:
+                tl.store(dest + rr * 10304 + col, tl.load(gate + (base + rr) * 4096 + col))
+                return
+        cc = tl.arange(0, 64)[None, :]
+        tl.store(dest + rr * 10304 + 10240 + cc, tl.load(dt + (base + rr) * 64 + cc))
+
+
+def gate_gradient(gate):
+    """Reserve projection storage at the gate producer for the sibling fields in backward."""
+    if not GATE_VIEW:
+        return gate.new_empty(gate.shape)
+    owner = gate.new_empty((*gate.shape[:-1], _PROJECTED))
+    owner._lightning_gate_storage = True
+    return owner[..., :4096]
+
+
+def _destination(grad, batch, length):
+    owner = grad._base
+    if (
+        owner is None
+        or not getattr(owner, "_lightning_gate_storage", False)
+        or owner.shape != (batch, length, _PROJECTED)
+        or not owner.is_contiguous()
+        or owner.requires_grad
+        or owner.storage_offset() != 0
+        or grad.storage_offset() != 0
+        or grad.stride() != owner.stride()
+        or owner.untyped_storage().nbytes() != owner.numel() * owner.element_size()
+    ):
+        raise RuntimeError("Expected the original gate view of the Lightning projection gradient.")
+    return owner
+
+
+@cache
+def _gate_notice(device):
+    logger.info("Lightning placed the gate derivative in the projection gradient on %s.", device)
 
 
 def _launch(x, w, bias, grads):
@@ -118,12 +161,20 @@ def _launch(x, w, bias, grads):
             t is not None and t.device == x.device and t.dtype == torch.bfloat16 and t.data_ptr() % 16 == 0
             for t in (x, w, bias, *grads)
         )
-        or any(t.shape != (batch, length, n) or not t.is_contiguous() for t, n in zip(grads, _FIELDS, strict=True))
+        or any(t.shape != (batch, length, n) for t, n in zip(grads, _FIELDS, strict=True))
+        or any(not t.is_contiguous() for t in grads[int(GATE_VIEW) :])
     ):
         raise RuntimeError("Expected aligned Lightning split gradients and a strided four-tap convolution input.")
-    out = x.new_empty((batch, length, _PROJECTED))
+    if GATE_VIEW:
+        out = _destination(grads[0], batch, length)
+        # Gate lanes have already been written. Remaining programs write disjoint spans.
+        grads = (None, *grads[1:])
+        channels = _CONVOLVED
+    else:
+        out = x.new_empty((batch, length, _PROJECTED))
+        channels = 10240
     rows, block = 16, 256
-    _projected_dx[(length // rows, 10240 // block + 1, batch)](
+    _projected_dx[(length // rows, channels // block + 1, batch)](
         x,
         w,
         bias,
@@ -162,6 +213,8 @@ class _ProjectedConv(torch.autograd.Function):
     def backward(ctx, *grads):
         x, weight, bias = ctx.saved_tensors
         result = _launch(x, weight, bias, grads)
+        if GATE_VIEW:
+            _gate_notice(x.device)
         _record(x.device, x.size(0), x.size(1))
         return result, None, None, None
 
@@ -199,6 +252,6 @@ def warm_projected_conv(device):
         x,
         projected.new_zeros((_CONVOLVED, 4)),
         projected.new_zeros((_CONVOLVED,)),
-        tuple(projected.new_zeros((1, 128, n)) for n in _FIELDS),
+        (gate_gradient(projected[..., :4096]).zero_(), *(projected.new_zeros((1, 128, n)) for n in _FIELDS[1:])),
     )
     _warmed.add(device)

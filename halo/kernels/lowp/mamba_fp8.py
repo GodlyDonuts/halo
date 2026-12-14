@@ -106,8 +106,17 @@ if DENSE_STORAGE and (FP8_MAMBA != 3 or not env_flag("HALO_NEMOTRON_QAT_FP8")):
     raise ValueError("E4M3-only dense storage requires the native Mamba and shared expert QAT products.")
 DENSE_DTYPE = torch.float8_e4m3fn if DENSE_STORAGE else torch.bfloat16
 _ROLES = {(10304, 2688): 1, (2688, 4096): 2}
+ATTENTION_QO = env_flag("HALO_NEMOTRON_QAT_ATTENTION_QO")
+if ATTENTION_QO and not (DENSE_STORAGE and env_flag("HALO_NEMOTRON_QAT_ATTENTION_MASK")):
+    raise ValueError("Lightning Q/O products require E4M3 dense storage and packed attention adjoints.")
+_QO = ((4096, 2688), (2688, 4096))
 _owners = WeakValueDictionary()
 logger = logging.getLogger(__name__)
+
+
+def enabled_attention_product(shape):
+    """Key and value projections use much narrower BF16 contractions."""
+    return ATTENTION_QO and tuple(shape) in _QO
 
 
 def enabled_mamba_product(shape):
@@ -287,10 +296,11 @@ def prepare_shared_products(shared, rows, *, warm):
     return tuple(_prepare_product(m, rows, "shared", warm=warm) for m in (shared.up_proj, shared.down_proj))
 
 
-def install_frozen_product(linear, rows, *, warm):
-    if not enabled_mamba_product(linear.weight.shape):
-        raise ValueError("Mamba product was not selected.")
-    product = _prepare_product(linear, rows, "Mamba", warm=warm)
+def install_frozen_product(linear, rows, *, warm, attention=False):
+    enabled = enabled_attention_product if attention else enabled_mamba_product
+    if not enabled(linear.weight.shape):
+        raise ValueError("Frozen Lightning product was not selected.")
+    product = _prepare_product(linear, rows, "attention" if attention else "Mamba", warm=warm)
     weight = linear.weight
 
     def project(input):
@@ -310,11 +320,12 @@ def install_frozen_product(linear, rows, *, warm):
     linear.forward = project
 
 
-def mamba_input_gradient(dy, weight):
+def mamba_input_gradient(dy, weight, *, attention=False):
     """Use the original operator outside the explicitly selected frozen products."""
-    if not enabled_mamba_product(weight.shape):
+    enabled = enabled_attention_product if attention else enabled_mamba_product
+    if not enabled(weight.shape):
         return torch.mm(dy, weight)
     product = _owners.get(weight.data_ptr())
-    if product is None or not product.forward_seen:
-        raise RuntimeError("Lost frozen Mamba bank or forward coverage.")
+    if product is None or not product.forward_seen or product.label != ("attention" if attention else "Mamba"):
+        raise RuntimeError("Lost frozen Lightning bank or forward coverage.")
     return product.apply(dy, weight, True)

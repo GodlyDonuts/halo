@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from halo.kernels import nemotron_grouped_lora as grouped
-from halo.kernels.nemotron_clip import _check, _round_scale, guard_clip
+from halo.kernels.nemotron_clip import _check, _round_scale, guard_clip, local_clip_norm
 
 
 def test_gradient_spans():
@@ -43,6 +43,11 @@ def test_clip_is_warmed_through_prebuilt_qat_bank(monkeypatch):
     monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
     grouped.warm_nemotron_grouped_lora(torch.device("cuda"))
     assert seen == [gpu]
+
+
+def test_local_fold_requires_a_warmed_single_rank():
+    with pytest.raises(RuntimeError, match="local norm folding"):
+        local_clip_norm([torch.ones(17, dtype=torch.bfloat16)])
 
 
 if __name__ == "__main__":

@@ -14,25 +14,21 @@ from trl.trainer.utils import entropy_from_logits
 
 from halo.distributed.context_parallel.sequence_chunks import cp_local_targets, cp_shift_against_full_labels
 from halo.distributed.expert_parallel.families.nemotron_h import (
-    EPNemotronHMoELayer,
     configure_nemotron_pinned_down,
     configure_nemotron_wide_routed_up,
 )
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.kernels.lowp.nemotron_head import MODE as SCORE_MODE
 from halo.kernels.lowp.nemotron_head import prepare_head
-from halo.kernels.mamba_scan_norm import EP8_DENSE
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
 from halo.models.attention.tree_plan import TREE_ATTENTION_KEY
-from halo.models.families.nemotron_dense_scope import lightning_retained_layers, require_experts, require_layout
 from halo.models.families.nemotron_mamba_lora import install_nemotron_mamba_lora
 from halo.models.gradient_checkpointing import configure_nemotron_async_checkpoint_inputs
 from halo.models.introspection.unwrapping import base_transformers_model
 from halo.models.moe.balancing import expert_load_token_weights
 from halo.models.moe.config_fields import require_router_aux_loss_coef
 from halo.models.mtp.acceptance import MTP_ACCEPTANCE_GREEDY, MTP_ACCEPTANCE_TV, MTP_SCORED_POSITIONS, MTP_TOP1
-from halo.runtime.consensus import refusal_text, reject_across_ranks
-from halo.runtime.ranks import get_global_world_size, is_global_main_process
+from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.ctor_slots import get_ctor_arg, get_ctor_config, resolve_ctor_positions
 from halo.trainers.construction.trainer_rules import reject_cp_packed_collator, reject_multi_document_collator
 from halo.trainers.distributed_trainer import DistributedTrainerMixin
@@ -143,19 +139,6 @@ class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
     # world collective carrying nothing.
     RECORDS_LOSS_METRICS: ClassVar[bool] = True
 
-    def _cast_peft_params_to_compute_dtype(self):
-        super()._cast_peft_params_to_compute_dtype()
-        if EP8_DENSE:
-            # Inspect whole BF16 projections before FSDP2 replaces them with DTensors.
-            # Forward still checks the gathered view on every rank.
-            try:
-                install_nemotron_mamba_lora(self.model)
-            except Exception as error:
-                reason = refusal_text(error)
-            else:
-                reason = None
-            reject_across_ranks(reason, "Lightning EP8 pre-shard adapter installation")
-
     def __init__(self, *args, **kwargs):
         _replace_chunked_nll_loss_type(get_ctor_config(args, kwargs, _CTOR_POSITIONS))
         kwargs = self._init_distributed_config(kwargs, ctor_args=args, ctor_positions=_CTOR_POSITIONS)
@@ -171,43 +154,12 @@ class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
         if self.parallelism_config.is_cp_mode:
             # The CP loss is its own mean: HF's num_items_in_batch scaling would inflate it cp_size x.
             self.model_accepts_loss_kwargs = False
-        if EP8_DENSE:
-            try:
-                require_layout(self.parallelism_config, self.args, get_global_world_size())
-                types = tuple(self.model.config.layers_block_type)
-                layers = lightning_retained_layers(types, self.args.max_length * self.args.per_device_train_batch_size)
-                if layers:
-                    self.args.gradient_checkpointing_kwargs = {
-                        **(self.args.gradient_checkpointing_kwargs or {}),
-                        "retain_decoder_layers": layers,
-                    }
-                logger.info(f"Lightning EP8 retained decoder layers on this rank: {layers}")
-            except Exception as error:
-                reason = refusal_text(error)
-            else:
-                reason = None
-            reject_across_ranks(reason, "Lightning EP8 SFT topology", exc_type=ValueError)
         self._configure_distributed_modes()
-        try:
-            if EP8_DENSE:
-                require_experts(tuple(m for m in self.model.modules() if isinstance(m, EPNemotronHMoELayer)))
-            else:
-                install_nemotron_mamba_lora(
-                    self.model,
-                    lowp=self.parallelism_config.lowp,
-                    rows=self.args.max_length * self.args.per_device_train_batch_size if self.args.max_length else None,
-                )
-        except Exception as error:
-            if not EP8_DENSE:
-                raise
-            reason = refusal_text(error)
-        else:
-            reason = None
-        if EP8_DENSE:
-            reject_across_ranks(reason, "Lightning EP8 resident mixers and local expert shards")
-            logger.info(
-                "Lightning admitted 23 local mixers, 46 dense adapters and 16 frozen experts per routed layer."
-            )
+        install_nemotron_mamba_lora(
+            self.model,
+            lowp=self.parallelism_config.lowp,
+            rows=self.args.max_length * self.args.per_device_train_batch_size if self.args.max_length else None,
+        )
         if SCORE_MODE:
             if self.args.world_size != 1 or self.args.do_eval:
                 raise RuntimeError("Frozen vocabulary QAT supports only local training.")

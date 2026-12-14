@@ -7,6 +7,7 @@ from torch import nn
 from torch.nn.functional import linear
 
 from halo.distributed.expert_parallel.families.nemotron_expert_tape import ExpertTape, make_pool
+from halo.kernels.lightning_expert_norm import EXPERT_NORM, expert_inputs, warm_expert_inputs
 from halo.kernels.lowp.mamba_fp8 import shared_products
 from halo.kernels.moe_permute import MoEWeightedUnpermute
 from halo.kernels.nemotron_frozen_ffn import HIDDEN, _FrozenSharedExpert
@@ -51,12 +52,19 @@ def _backward_graph(block, residual, shared, tape=None):
     # These three views never escape CheckpointFunction.backward. Its incoming
     # gradient seeds all three edges, independently of their primal values.
     layer = block.mixer
-    normalized = block.norm(residual.to(block.norm.weight.dtype))
-    flat = normalized.view(-1, HIDDEN)
-    if flat.dtype != residual.dtype or not flat.requires_grad:
-        raise RuntimeError("Expected differentiable BF16 Lightning normalization.")
+    if EXPERT_NORM:
+        if tape is None:
+            raise RuntimeError("Fused expert RMSNorm requires a full Lightning checkpoint tape.")
+        residual, *inputs = expert_inputs(tape.release_after(residual), block.norm)
+    else:
+        normalized = block.norm(residual.to(block.norm.weight.dtype))
+        flat = normalized.view(-1, HIDDEN)
+        if flat.dtype != residual.dtype or not flat.requires_grad:
+            raise RuntimeError("Expected differentiable BF16 Lightning normalization.")
+        if tape is not None:
+            inputs = [tape.release_after(normalized)] * 3
     if tape is not None:
-        routed, dense = tape.bind(layer, normalized, shared)
+        routed, dense = tape.bind(layer, inputs, shared)
         return _ResidualEdge.apply(residual, routed.view_as(residual), dense.view_as(residual))
     ids, gates = layer._route_hidden_states(flat)
     rows, weights, indices, _ = layer._grouped_expert_rows(flat, ids.long(), gates.float(), flat.dtype, None)
@@ -190,6 +198,11 @@ def install_expert_adjoints(blocks, layers, arena):
     if len({id(block._gradient_checkpointing_func) for block in blocks}) != len(blocks):
         raise RuntimeError("Expert adjoints require distinct checkpoint scopes.")
     pool = None
+    if EXPERT_NORM:
+        if not EXPERT_TAPE or len(layers) != 23:
+            raise ValueError("Fused expert RMSNorm requires all 23 Lightning checkpoint tapes.")
+        warm_expert_inputs(arena.device)
+        logger.info("Lightning warmed the fused RMSNorm input gradient for 23 expert checkpoints.")
     if EXPERT_TAPE:
         first = layers[0]
         pool = make_pool(

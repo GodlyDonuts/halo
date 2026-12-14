@@ -179,20 +179,31 @@ Read from the environment (not the YAML); set in the launch command / `.env`. To
 | `HALO_NEMOTRON_QAT_COMPACT_SCAN` | off | Reuse BF16 packed history and exchange BF16 scan tiles and adjoints in the single-rank Lightning QAT prefix path. |
 | `HALO_NEMOTRON_QAT_TURN_DX` | off | Compute the compact Lightning Mamba value gradient with features along the 64-row Hopper matrix tile. |
 | `HALO_NEMOTRON_QAT_SCAN_INPUTS` | off | Form both scaled Lightning scan operands inside the backward products on the single-Hopper compact QAT path. |
+| `HALO_NEMOTRON_QAT_INLINE_SUMMARY` | off | Form the BF16 state operand inside Lightning's forward recurrence. Requires the fixed-row Hopper compact scan and inline adjoints. The live scan queue still retains the shared C basis. |
 | `HALO_NEMOTRON_QAT_SHARED_DY` | off | Quantize the W2 output gradient once per token and apply each positive gate after the frozen contraction. Requires QAT ReLU² replay. |
 | `HALO_NEMOTRON_QAT_RANK_ALPHA` | off | Scale both rank-32 Mamba LoRA B gradients in the matrix products during Lightning QAT. Requires mode 3 and ordinary routed rank scaling. |
+| `HALO_NEMOTRON_QAT_FOLD_NORM` | 0 | Compute one FP32 sum of squares over the local Lightning gradient list and reuse its pointer table for clipping. Requires guarded clipping, unsharded BF16 parameters and one rank. |
 | `HALO_NEMOTRON_QAT_GUARDED_CLIP` | 0 | Scale disjoint BF16 Lightning QAT gradients together on one Hopper. A unit coefficient skips the gradient traffic. |
+| `HALO_NEMOTRON_QAT_SCAN_SPILL` | off | Copy thirteen of the 23 checkpointed Lightning Mamba input projections to pinned host memory and back while the decoder runs. Only for 32K total tokens with a compact scan cache and FA3 replay. |
+| `HALO_NEMOTRON_QAT_SCAN_MIB` | 0 | Budget in MiB for BF16 scan outputs and chunk history at the end of the Lightning reentrant Mamba roster. Requires compact QAT, resident projection replay and inline scan inputs. |
+| `HALO_NEMOTRON_QAT_GATE_VIEW` | 0 | Write Lightning’s BF16 gate derivative into the first 4,096 lanes of the 10,304-wide projection gradient. Requires the QAT split convolution and fused scan norm. |
 | `HALO_NEMOTRON_QAT_SPLIT_CONV` | 0 | Experimental Lightning QAT on one Hopper GPU. Form the input projection gradient directly from a frozen four-tap BF16 convolution, the scan gradients, gate and time step. Full unpadded training rows only. |
 | `HALO_NEMOTRON_QAT_PANELS` | 0 | Group adjacent 256-column Lightning FP8 tiles on one Hopper CTA. Four digits (1–4) select W1 forward, W2 forward, W2 input backward and W1 input backward. Inline-transposed dX requires 1. |
 | `HALO_NEMOTRON_QAT_STATIC_STEP` | 0 | Scope fixed module, parameter and router traversals to one EP1 Lightning QAT SFT call on Hopper. |
 | `HALO_NEMOTRON_QAT_JOINED_ROWS` | 0 | Join the W2 E4M3 encoding with W1 retention (1), the W1 input-adjoint encoding with the gate gradient (2), or both (3). Requires resident expert tape and frozen Lightning QAT. |
 | `HALO_NEMOTRON_QAT_LIVE_SCAN` | off | Rebuild packed Mamba inputs from existing convolution slices and copy each retained input projection once to host memory during single-Hopper Lightning LoRA. |
-| `HALO_NEMOTRON_QAT_GRAPH_A` | off | Fuse LoRA A with native graph dropout for fully retained 2K and 4K Lightning rows. Requires E4M3 QAT, both TMA input adjoints and the short B schedule. |
+| `HALO_NEMOTRON_QAT_GRAPH_A` | off | Fuse LoRA A with native graph dropout for fully retained 1K, 2K and 4K Lightning rows. Requires E4M3 QAT, both TMA input adjoints and the short B schedule. |
 | `HALO_NEMOTRON_QAT_DENSE_STORAGE` | off | Use only E4M3 storage for the frozen Mamba and shared expert products of Lightning QAT. Requires mode 3 and adapter-only training. |
 | `HALO_NEMOTRON_QAT_DENSE_MASK` | off | Pack eight native dropout decisions per byte for Lightning's two dense Mamba rank-32 adapters on one H100 SXM. |
+| `HALO_NEMOTRON_QAT_ATTENTION_QO` | off | Use E4M3 weights and row-scaled activations for Lightning Q and O forward and input gradients on one Hopper. Requires native QAT, dense storage and attention masks. K and V remain BF16. |
+| `HALO_NEMOTRON_QAT_ATTENTION_MASK` | off | Pack rank-32 attention dropout and join the BF16 input gradients. Requires dense masks and all 24 adapters on one Hopper. |
+| `HALO_NEMOTRON_QAT_COLD_MAMBA` | off | Fuse dropout with the first adapter product in eager checkpoint forwards. Requires a warmed rank-32 projection and at least 16,384 tokens at a supported layout. |
+| `HALO_NEMOTRON_QAT_HEAD` | 0 | Select the frozen Lightning vocabulary QAT gradient with BF16 logits (1) or E4M3 logits (2). Modes 3 and 4 also separate the target gradient. Requires the single-GPU frozen chunked head. |
 | `HALO_NEMOTRON_QAT_WIDE_PACKET` | off | Use both halves of each Philox multiply and process BF16 pairs in Lightning LoRA A on one H100 SXM. |
 | `HALO_NEMOTRON_QAT_DX_PAIRS` | 0 | Keep both backward banks for this many initial Lightning expert layers and stream the remaining layers in reverse. Requires E4M3-only dense storage and the packed eager replay path. |
 | `HALO_NEMOTRON_QAT_RELU2_GATE` | off | Reconstruct selected gate gradients from the ReLU² adjoint on Lightning QAT, freeing expert output storage. |
+| `HALO_NEMOTRON_QAT_TENSOR_ROUTER` | off | Single-Hopper Lightning QAT only. Score BF16 inputs and gate weights with FP32 tensor-core accumulation and use a six-row input gradient. Near ties can change selection. |
+| `HALO_NEMOTRON_QAT_EXPERT_NORM` | off | Use one kernel for the routed, shared, gate and residual contributions to the frozen Lightning RMSNorm input gradient with checkpoint tapes on a single Hopper. The reduction order can change rounding. |
 | `HALO_NEMOTRON_QAT_SPARSE_ROUTER` | off | Apply only six selected rows of the frozen router during Lightning expert tape backward. |
 | `HALO_NEMOTRON_QAT_FP8` | off | Use the experimental [frozen Lightning QAT](../optimization/low-precision-moe-kernels.md) recipe for frozen routed weights on one H100. |
 | `HALO_NEMOTRON_RESIDENT_W2` | off | Keep more routed down projections on the GPU for 8K, 17K, 18K and 32K token updates under the experimental QAT recipe. |

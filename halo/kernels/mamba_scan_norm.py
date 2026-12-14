@@ -9,19 +9,9 @@ from triton.experimental import gluon
 from triton.experimental.gluon import language as gl
 from triton.experimental.gluon.language.extra import libdevice
 
-from halo.env import env_flag
+from halo.kernels.mamba_split_conv import gate_gradient
 
 logger = logging.getLogger(__name__)
-
-EP8_DENSE = env_flag("HALO_NEMOTRON_EP8_DENSE")
-
-
-def ep8_scan_shapes():
-    """Full, independent Lightning rows up to the native dispatch limit."""
-    return tuple(
-        (batch, length) for length in (1024, 2048, 4096, 8192, 16384, 32768) for batch in range(1, 49152 // length + 1)
-    )
-
 
 _WIDTH, _GROUP_WIDTH, _CHUNK, _ROWS_PER_TILE = 4096, 512, 128, 4
 LIGHTNING_SCAN_NORM_TOKENS = 8192
@@ -38,11 +28,6 @@ LIGHTNING_CHECKPOINT_SHAPES = (
     (1, 2048),
     (1, 4096),
 )
-if EP8_DENSE:
-    # Keep the original 8K state-relay owner separate from the checkpoint variants.
-    LIGHTNING_CHECKPOINT_SHAPES += tuple(
-        s for s in ep8_scan_shapes() if s != (1, LIGHTNING_SCAN_NORM_TOKENS) and s not in LIGHTNING_CHECKPOINT_SHAPES
-    )
 LIGHTNING_EXTENDED_SCAN_NORM_SHAPES = LIGHTNING_CHECKPOINT_SHAPES[1:]
 LIGHTNING_SCAN_NORM_SHAPES = (
     (1, LIGHTNING_SCAN_NORM_TOKENS),
@@ -139,6 +124,7 @@ def _direct_boundary(
     length,
     hidden_stride: gl.constexpr,
     gate_stride: gl.constexpr,
+    dg_stride: gl.constexpr,
     eps,
     norm_layout: gl.constexpr,
     decay_layout: gl.constexpr,
@@ -184,7 +170,7 @@ def _direct_boundary(
         gl.store(output_or_dscan + offset, dscan)
         sigmoid = gl.div_rn(1.0, reciprocal)
         gated = (joined_grad * scan) * sigmoid * (1.0 + raw_gate * (1.0 - sigmoid))
-        gl.store(d_gate + offset, gated)
+        gl.store(d_gate + row[:, None] * dg_stride + column[None, :], gated)
         _store_off_and_decay(
             dscan,
             raw_off,
@@ -245,6 +231,7 @@ def _launch(inputs, output, rms, upstream, d_gate, d_weight, d_off, d_decay, eps
         length,
         hidden.stride(1),
         gate.stride(1),
+        d_gate.stride(1),
         eps,
         layout,
         decay_layout,
@@ -286,7 +273,7 @@ class _MambaScanGatedNorm(torch.autograd.Function):
         diag, off, decay, hidden, scale, gate, weight = inputs
         upstream = upstream.contiguous()
         d_scan = diag.new_empty(hidden.shape)
-        d_gate = gate.new_empty(gate.shape)
+        d_gate = gate_gradient(gate)
         need_scale, need_weight = ctx.needs_input_grad[4], ctx.needs_input_grad[6]
         rows = gate.numel() // _WIDTH
         partials = decay.new_empty((rows // _ROWS_PER_TILE, _WIDTH)) if need_weight else weight

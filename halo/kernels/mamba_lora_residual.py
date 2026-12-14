@@ -9,7 +9,7 @@ from torch.autograd.function import once_differentiable
 
 from halo.env import env_flag
 from halo.kernels.lora_rank_scale import RANK_SCALE, double_rank_inputs, warm_rank_scale
-from halo.kernels.lowp.mamba_fp8 import FP8_MAMBA, mamba_input_gradient
+from halo.kernels.lowp.mamba_fp8 import DENSE_DTYPE, FP8_MAMBA, enabled_attention_product, mamba_input_gradient
 from halo.kernels.mamba_adapter_mask import dense_dropout, warm_dense_dropout
 from halo.kernels.routed_gather_dropout import _keep_pair
 
@@ -27,8 +27,12 @@ _logged_input_adjoint = False
 _GEMM_ALPHA = env_flag("HALO_NEMOTRON_QAT_RANK_ALPHA")
 if _GEMM_ALPHA and (RANK_SCALE or FP8_MAMBA != 3 or not env_flag("HALO_NEMOTRON_QAT_FP8")):
     raise ValueError("Native rank alpha requires both Lightning QAT projections with ordinary routed adjoints.")
-_alpha_widths: set[int] = set()
+_alpha_widths: set[tuple[bool, int]] = set()
+ATTENTION_MASK = env_flag("HALO_NEMOTRON_QAT_ATTENTION_MASK")
+_attention_logged = False
 _DENSE_MASK = env_flag("HALO_NEMOTRON_QAT_DENSE_MASK")
+if ATTENTION_MASK and not _DENSE_MASK:
+    raise ValueError("Lightning attention adapters require packed rank-32 adjoints.")
 if _DENSE_MASK and (
     FP8_MAMBA != 3
     or not env_flag("HALO_NEMOTRON_QAT_FP8")
@@ -43,7 +47,7 @@ def _rank_gradients(hidden, adapter, dy):
     if (
         MAMBA_LORA_SCALE != 2.0
         or dy.ndim != 2
-        or dy.shape[1] not in (2688, 10304)
+        or dy.shape[1] not in (2688, 10304, 4096, 256)
         or dy.shape[0] <= 0
         or dy.shape[0] % 64
         or hidden.shape != (dy.shape[0], MAMBA_LORA_RANK)
@@ -115,9 +119,13 @@ class MambaLoraResidual(torch.autograd.Function):
                 if not all(ctx.needs_input_grad[1:]) or (dy.device, dy.size(1)) not in _warmed:
                     raise RuntimeError("Missing warmed Lightning B adjoints for GEMM alpha.")
                 dhidden, dadapter = _rank_gradients(hidden, adapter, dy)
-                if dy.size(1) not in _alpha_widths:
-                    _alpha_widths.add(dy.size(1))
-                    logger.info("Lightning scaled both Mamba B gradients inside GEMM at width %d.", dy.size(1))
+                owner = (getattr(ctx, "attention", False), dy.size(1))
+                if owner not in _alpha_widths:
+                    _alpha_widths.add(owner)
+                    if owner[0]:
+                        logger.info("Lightning scaled both attention B gradients inside GEMM at width %d.", dy.size(1))
+                    else:
+                        logger.info("Lightning scaled both Mamba B gradients inside GEMM at width %d.", dy.size(1))
                 return dy, dhidden, dadapter
             if RANK_SCALE:
                 if MAMBA_LORA_SCALE != 2.0 or not all(ctx.needs_input_grad[1:]):
@@ -227,13 +235,22 @@ class MambaLoraInputAdjoint(torch.autograd.Function):
     @staticmethod
     @once_differentiable
     def backward(ctx, grad_base, grad_inner):
-        global _logged_input_adjoint
+        global _logged_input_adjoint, _attention_logged
         frozen, a, dropout_input, mask = ctx.saved_tensors
         with torch.autocast("cuda", enabled=False):
             da = torch.mm(grad_inner.T, dropout_input) if ctx.needs_input_grad[3] else None
             dx = None
             if ctx.needs_input_grad[1]:
-                frozen_dx = mamba_input_gradient(grad_base, frozen)
+                if getattr(ctx, "attention", False):
+                    dtype = DENSE_DTYPE if enabled_attention_product(frozen.shape) else torch.bfloat16
+                    if not ATTENTION_MASK or frozen.dtype != dtype or frozen.requires_grad:
+                        raise RuntimeError("Expected a frozen Lightning attention projection.")
+                    frozen_dx = mamba_input_gradient(grad_base, frozen, attention=True)
+                    if not _attention_logged:
+                        _attention_logged = True
+                        logger.info("Lightning joined packed attention dropout after the BF16 base gradient.")
+                else:
+                    frozen_dx = mamba_input_gradient(grad_base, frozen)
                 dx = _lora_input_adjoint(frozen_dx, grad_inner, a, mask)
                 if not _logged_input_adjoint:
                     _logged_input_adjoint = True
@@ -255,3 +272,21 @@ def warm_mamba_lora_input_adjoint(device: torch.device, width: int) -> None:
         mask = warm_dense_dropout(base) if _DENSE_MASK else torch.ones_like(base, dtype=torch.bool)
         _lora_input_adjoint(base, latent, a, mask)
     _input_adjoint_warmed.add((device, width))
+
+
+class AttentionLoraResidual(MambaLoraResidual):
+    """Use the shared arithmetic and keep separate dispatch evidence for a shared width."""
+
+    @staticmethod
+    def forward(ctx, base, hidden, adapter):
+        ctx.attention = True
+        return MambaLoraResidual.forward(ctx, base, hidden, adapter)
+
+
+class AttentionLoraInputAdjoint(MambaLoraInputAdjoint):
+    """Keep the attention base in BF16 even when its shape also occurs in a Mamba block."""
+
+    @staticmethod
+    def forward(ctx, projected, x, frozen, a):
+        ctx.attention = True
+        return MambaLoraInputAdjoint.forward(ctx, projected, x, frozen, a)

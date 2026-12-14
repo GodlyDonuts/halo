@@ -51,7 +51,8 @@ def test_scan_edges(monkeypatch, compact):
     decay = torch.ones(1, 64, 1, 128, requires_grad=True)
     scale = torch.ones(64)
 
-    def prepare(*_args):
+    def prepare(*_args, inline_summary):
+        assert inline_summary is False
         return hidden.new_empty(1), hidden.new_empty((8, 512, 128)), b.detach(), c.detach()
 
     def merged(values, _rates, state, diag, h, step, residual, _scale, basis):

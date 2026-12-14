@@ -509,7 +509,6 @@ def _project(
     tokens,
     gates,
     span: gl.constexpr,
-    experts: gl.constexpr,
 ):
     tile = gl.program_id(0)
     bn: gl.constexpr = a.block_type.shape[0] if dx else a.block_type.shape[1]
@@ -518,10 +517,10 @@ def _project(
     # The standard endpoint prefix counts single panels. Search it in that
     # unit and convert only the selected expert's start to grouped units.
     probe = tile if span == 1 else (tile // groups) * tiles
-    if probe >= gl.load(ends + experts - 1):
+    if probe >= gl.load(ends + 127):
         return
     order: gl.constexpr = gl.BlockedLayout([1], [32], [4], [0])
-    prefix = gl.load(ends + gl.arange(0, experts, layout=order))
+    prefix = gl.load(ends + gl.arange(0, 128, layout=order))
     expert = gl.sum((prefix <= probe).to(gl.int32), 0)
     begin = gl.load(offsets + expert - 1, expert > 0, 0)
     end = gl.load(offsets + expert)
@@ -813,15 +812,15 @@ def project_fp8(
     if (
         w.dtype != torch.float8_e4m3fn
         or w.requires_grad
-        or w.shape[0] not in (1, 16, 128)
+        or w.shape[0] not in (1, 128)
         or (not inline and w.shape[1:] != (n, k))
-        or bank_scale.shape != ((16,) if w.shape[0] == 16 else (128,))
+        or bank_scale.shape != (128,)
         or bank_scale.dtype != torch.float32
         or bank_scale.requires_grad
         or {k, n} != {1856, 2688}
         or bm not in (64, 128)
-        or offsets.shape != bank_scale.shape
-        or ends.shape != bank_scale.shape
+        or offsets.shape != (128,)
+        or ends.shape != (128,)
         or gates is not None
         or (tokens is not None and (dx or k != 2688 or tokens.shape != (rows,) or tokens.dtype != torch.int64))
         or (tokens is None and x.size(0) != rows)
@@ -829,9 +828,9 @@ def project_fp8(
         or any(t.device != x.device or not t.is_contiguous() or t.data_ptr() % 16 for t in (w, bank_scale))
         or any(t.dtype != torch.bfloat16 for t in (x, h, a, out))
     ):
-        raise ValueError("Expected one frozen contiguous Lightning E4M3 bank and matching FP32 expert scales.")
+        raise ValueError("Expected one frozen contiguous Lightning E4M3 bank and 128 FP32 expert scales.")
     bn = 256
-    if tiles != ((rows + bm - 1) // bm + offsets.numel() - 1) * ((n + bn - 1) // bn):
+    if tiles != ((rows + bm - 1) // bm + 127) * ((n + bn - 1) // bn):
         raise ValueError("The Gluon E4M3 schedule requires 256 output columns.")
     shared = router is not None and QAT_SHARED_DY
     source = router[0] if shared else x
@@ -954,7 +953,6 @@ def execute(
         tokens,
         gates,
         span,
-        offsets.numel(),
         num_warps=4,
         num_stages=1,
         maxnreg=168,

@@ -53,7 +53,7 @@ def _direct_a(
         x = tl.load(source + token[:, None] * width + feature[None, :], live[:, None], 0)
         grad = tl.load(latent_grad + row[:, None] * 32 + rank[None, :], live[:, None], 0)
         keep = tl.reshape((bits.to(tl.uint32)[:, :, None] >> tl.arange(0, 8)[None, None, :]) & 1, (depth, tile))
-        if ordered is None and width == 1856:
+        if ordered is None:
             positive = tl.where(x.to(tl.float32) <= 0.0, 0.0, x.to(tl.float32))
             x = (positive * positive).to(tl.bfloat16)
         operand = ((x.to(tl.float32) * keep.to(tl.float32)) * scale).to(tl.bfloat16)
@@ -126,7 +126,7 @@ def direct_a_gradient(source, ordered, mask, grad, offsets, *, schedule=None):
                 or schedule.data_ptr() % 16
             )
         )
-        or rows not in ((12288, 24576) if QAT_GRAPH_A else (24576, 49152, 98304, 104448, 110592, 196608))
+        or rows not in ((6144, 12288, 24576) if QAT_GRAPH_A else (24576, 49152, 98304, 104448, 110592, 196608))
         or grad.shape != (rows, 32)
         or grad.dtype != torch.bfloat16
         or source.shape != (rows // 6 if ordered is not None else rows, width)
@@ -146,18 +146,3 @@ def direct_a_gradient(source, ordered, mask, grad, offsets, *, schedule=None):
     result = _launch(source, ordered, mask, grad, offsets, schedule)
     _report(device, width)
     return result
-
-
-def local_adapter_a_gradient(source, mask, grad, offsets, schedule):
-    """Rebuild dropped tiles in registers using the forward Philox bits, including W2 ReLU²."""
-    rows, width = source.shape
-    if (
-        width not in (1856, 2688)
-        or offsets.shape != (16,)
-        or schedule.shape != (32,)
-        or mask.shape != (rows, width // 8)
-        or grad.shape != (rows, 32)
-        or mask.dtype != torch.uint8
-    ):
-        raise RuntimeError("Invalid Lightning rank-local A operands.")
-    return _launch(source, None, mask, grad, offsets, schedule)

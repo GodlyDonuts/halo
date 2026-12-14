@@ -46,11 +46,14 @@ class LiveScan:
         # _MambaScalingWithStateRelay. Detach the three convolution views, without copies.
         if self.inputs is not None or self.inline or self.closed:
             raise RuntimeError("Unexpected duplicate Lightning scan operands.")
+        if summary is None and not inline:
+            raise RuntimeError("A materialized scan adjoint requires its packed state operand.")
         self.inline = inline
         if not inline:
             self.inputs = tuple(_keep(t) for t in inputs)
-        self.owners = {t.data_ptr(): i for i, t in ((0, diag), (1, summary), (3, c))}
-        if len(self.owners) != 3:
+        operands = ((0, diag), (3, c)) if summary is None else ((0, diag), (1, summary), (3, c))
+        self.owners = {t.data_ptr(): i for i, t in operands}
+        if len(self.owners) != len(operands):
             raise RuntimeError("Lightning scan operands unexpectedly share storage.")
 
     def finish_scan(self):

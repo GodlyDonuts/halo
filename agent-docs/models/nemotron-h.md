@@ -274,12 +274,37 @@ The transport preflight's default parameter does not exist on this family: pass 
 
 ### Joining routed E4M3 conversions
 
+With local Lightning QAT and inline scan sources, `HALO_NEMOTRON_QAT_SCAN_MIB`
+budgets whole compact scan outputs for checkpointed layers. Each layer
+holds the diagonal, off-diagonal, state before each chunk and both packed
+bases in BF16, or 28,672 bytes per token. The VJPs read the original
+convolution and time-step views on recomputation. Inspired by
+[Profilist's public scan replay](https://github.com/Profilist/halo/blob/7de522b22b4287a7b647b32f8402d21e4e1e95fa/halo/models/families/nemotron_h.py),
+this version reuses the existing three Lightning backward kernels and
+the current checkpoint scope. The standard budget is zero.
+
+With 32K total tokens and full checkpointing, `HALO_NEMOTRON_QAT_SCAN_SPILL=1`
+moves thirteen BF16 mixer input projections to pinned host memory. The same
+projection queue prefetches each result before the backward consumer.
+This costs 8,372 MiB of pinned memory and transfers the same amount in
+each direction per update. Raising the scan budget from 5,376 to 13,440 MiB
+then trades those projections for nine additional compact scan packets.
+The two tail mixers stay local to start backward without a projection wait.
+
 With local Lightning QAT and native fused AdamW, `HALO_NEMOTRON_QAT_GUARDED_CLIP=1`
 keeps Halo's reduction and clipping coefficient. One GPU kernel checks the
 coefficient before touching the gradients. It updates disjoint contiguous
 BF16 gradients only when scaling is required or the norm is NaN. The host
 never reads back the norm to make this decision. Optimizers with deferred
 scaling retain their own existing path.
+
+Setting `HALO_NEMOTRON_QAT_FOLD_NORM=1` with guarded clipping replaces the
+local per-tensor norms with one FP32 sum of squares. The norm and scaling
+kernels share a table of disjoint BF16 gradients for this optimizer update.
+The reduction order changes rounding. This option requires one rank and
+unsharded parameters. Profilist's [published gradient clipping](https://github.com/Profilist/halo/blob/7de522b22b4287a7b647b32f8402d21e4e1e95fa/halo/trainers/parallelism/grad_clipping.py)
+motivated the reduction. This implementation uses the Lightning table and
+supports only the local guarded path.
 
 On Hopper EP1 the Lightning QAT projection can keep the shared-memory ring
 running across adjacent 256-column panels. Set `HALO_NEMOTRON_QAT_PANELS`
@@ -290,12 +315,19 @@ Grouping shares the LoRA latent and prefetches the next panel during the
 current epilogue. It preserves the K order, masks and BF16 merge. Larger
 groups use extra shared memory and reduce the number of parallel CTAs.
 
+With the frozen QAT split convolution and scan norm, `HALO_NEMOTRON_QAT_GATE_VIEW=1` lets gated RMSNorm
+reserve the projection gradient and write the first 4,096 channels directly. The convolution adjoint
+fills only the remaining 6,208 channels. The buffer lives longer and must reach the split unchanged.
+A copied or accumulated gate gradient raises an error. This adapts the projection-stride gate idea from
+[Profilist](https://github.com/Profilist/halo/commit/7de522b22b4287a7b647b32f8402d21e4e1e95fa) to the Hopper
+split-convolution backward.
+
 The experimental `HALO_NEMOTRON_QAT_SPLIT_CONV=1` path keeps both adapter projections, the native four-tap convolution forward and the existing scan and norm. The input-only convolution derivative reads the three scan gradients separately and writes directly to the middle of the full projection gradient. Gate and time-step gradients fill the other columns. This removes both concatenations and skips weight and bias gradients for the frozen convolution. It requires the single-Hopper BF16-adjoint QAT path, SiLU and full unpadded training rows. It refuses a trainable convolution, masked or segmented input, and a missing warmup. GPU agreement with the installed CUDA math must be checked before using this experimental path.
 
 The packed gradient epilogue reads a mask word per row fragment. It decodes
 adjacent keep bits as a pair of BF16 multipliers. This leaves Philox order
 and dropout scaling unchanged. With E4M3 dense storage and graph adapters
-the 2K batch-one schedule retains all 46 expert input-gradient banks. At
+the 1K and 2K batch-one schedules retain all 46 expert input-gradient banks. At
 4K batch one it retains 32 banks and transposes the other 14 inside TMA.
 
 For a fixed Lightning EP1 QAT decoder, `HALO_NEMOTRON_QAT_STATIC_STEP=1` reuses the

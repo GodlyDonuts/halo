@@ -1,0 +1,15 @@
+# Overrides for the pinned Lightning source template. The runner verifies the fully rendered workload.
+expert_parallel_size: 1
+use_grouped_gemm: true
+bf16: true
+bf16_optimizer: false
+optim: adamw_torch_fused
+packing: false
+lora_dropout: 0.05
+full_determinism: false
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+gradient_checkpointing_plan: "off"
+dataloader_num_workers: 0
+report_to: none

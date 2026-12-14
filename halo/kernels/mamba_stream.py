@@ -20,6 +20,7 @@ from halo.kernels.mamba_state_projections import (
 
 logger = logging.getLogger(__name__)
 SCAN_INPUTS = env_flag("HALO_NEMOTRON_QAT_SCAN_INPUTS")
+INLINE_SUMMARY = env_flag("HALO_NEMOTRON_QAT_INLINE_SUMMARY")
 if SCAN_INPUTS and not (
     env_flag("HALO_NEMOTRON_QAT_FP8")
     and env_flag("HALO_NEMOTRON_QAT_COMPACT_SCAN")
@@ -27,6 +28,8 @@ if SCAN_INPUTS and not (
     and env_flag("HALO_NEMOTRON_QAT_PREFIX_SCAN")
 ):
     raise ValueError("Inline Lightning operands require the compact QAT scan with feature-major gradients.")
+if INLINE_SUMMARY and not SCAN_INPUTS:
+    raise ValueError("Inline Lightning state products require the existing inline scan adjoints.")
 _warm_reverse: dict[torch.device, frozenset] = {}
 _warm: dict[torch.device, frozenset] = {}
 
@@ -69,6 +72,9 @@ def _stream_state(
     stride_head,
     block: tl.constexpr,
     order: tl.constexpr,
+    hidden=None,
+    step=None,
+    state_decay=None,
 ):
     # Interleave neighboring features of each state group to reuse the B and C panels.
     owner = tl.program_id(0)
@@ -79,7 +85,13 @@ def _stream_state(
     group = head // 8
     channel = (head % 8) * 64 + rid
     first = batch * chunks * 8 + group
-    left += first * 512 * 128 + channel[:, None] * 128 + k[None, :]
+    if hidden is None:
+        left += first * 512 * 128 + channel[:, None] * 128 + k[None, :]
+    else:
+        row = batch * chunks * 128 + k
+        hidden += row[None, :] * 6144 + head * 64 + rid[:, None]
+        step += row * 64 + head
+        state_decay += (batch * 64 + head) * chunks * 128 + k
     b += first * 128 * 128 + k[:, None] * 128 + k[None, :]
     c += first * 128 * 128
     decay += batch * stride_batch + head * stride_head
@@ -110,7 +122,14 @@ def _stream_state(
                 order,
             )
         # Preserve the complete product rounding before the original fused multiply-add.
-        a = tl.load(left + chunk * 8 * 512 * 128)
+        if hidden is None:
+            a = tl.load(left + chunk * 8 * 512 * 128)
+        else:
+            h = tl.load(hidden + chunk * 128 * 6144).to(tl.float32)
+            dt = tl.load(step + chunk * 128 * 64)
+            rate = tl.load(state_decay + chunk * 128)
+            # The feature-major pack multiplies in FP32 twice before rounding.
+            a = ((h * dt[None, :]) * rate[None, :]).to(tl.bfloat16)
         basis = tl.load(b + chunk * 8 * 128 * 128)
         summary = tl.dot(a, basis)
         factor = tl.exp(tl.load(decay + chunk * 128))
@@ -135,7 +154,7 @@ def _stream_state(
             )
 
 
-def emit(left, b, c, decay, history, config, *, compact=False):
+def emit(left, b, c, decay, history, config, *, compact=False, forward_inputs=None):
     block, order, warps, stages = config
     batch, heads, chunks = decay.shape
     groups = batch * chunks * 8
@@ -144,18 +163,28 @@ def emit(left, b, c, decay, history, config, *, compact=False):
         and decay.dtype == torch.float32
         and decay.stride(-1) == 128
         and chunks >= 1
-        and left.shape == (groups, 512, 128)
         and b.shape == c.shape == (groups, 128, 128)
-        and all(t.dtype == torch.bfloat16 and t.is_contiguous() and t.device == decay.device for t in (left, b, c))
+        and all(t.dtype == torch.bfloat16 and t.is_contiguous() and t.device == decay.device for t in (b, c))
+        and (
+            forward_inputs is None
+            and left is not None
+            and left.shape == (groups, 512, 128)
+            and left.dtype == torch.bfloat16
+            and left.is_contiguous()
+            and left.device == decay.device
+            or forward_inputs is not None
+            and left is None
+            and compact
+        )
     ):
         raise ValueError("Expected packed BF16 Lightning state operands and terminal FP32 decay.")
-    packed = left.new_empty((groups, 128, 512)) if history or order == 2 else None
+    packed = b.new_empty((groups, 128, 512)) if history or order == 2 else None
     if compact and order != 1:
         raise ValueError("Compact history requires the streamed state projection.")
     # The reverse product can read the same BF16 pre-chunk state as dC.
     # Without a separate history no consumer needs the final state update.
     carried = decay.new_empty((batch, chunks + 1, 64, 64, 128)) if history and not compact else None
-    off = (left if compact else decay).new_empty((groups, 128, 512)) if order != 2 else None
+    off = (b if compact else decay).new_empty((groups, 128, 512)) if order != 2 else None
     _stream_state[(batch * 4096 // block,)](
         left,
         b,
@@ -168,6 +197,7 @@ def emit(left, b, c, decay, history, config, *, compact=False):
         *decay.stride()[:2],
         block,
         order,
+        *(forward_inputs if forward_inputs is not None else (None, None, None)),
         num_warps=warps,
         num_stages=stages,
     )
@@ -313,9 +343,9 @@ def _live_summary_gradient(hidden, step, decay, grad, db, chunks, rows: tl.const
     tl.store(db + (group * 128 + token[:, None]) * 128 + state[None, :], acc)
 
 
-def scan_inputs(hidden, step, decay):
+def scan_inputs(hidden, step, decay, *, include_cold=False):
     """Borrow the unchanged scan sources for both products in backward."""
-    if not SCAN_INPUTS or not torch.is_grad_enabled():
+    if not SCAN_INPUTS or not (include_cold or torch.is_grad_enabled()):
         return None
     batch, length, heads, width = hidden.shape
     if (
@@ -378,7 +408,12 @@ def warm_stream_state(device: torch.device, *, compact: bool = False) -> None:
             raise ValueError("Inline scan operands require compact state history.")
         x = left.new_zeros((1, 256, 6144))[..., :4096].unflatten(-1, (64, 64))
         dt = decay.new_ones((1, 256, 64))
-        _inline_basis((x, dt, dt.view(1, 64, 2, 128)), left.view(1, 2, 64, 64, 128))
+        sources = (x, dt, dt.view(1, 64, 2, 128))
+        _inline_basis(sources, left.view(1, 2, 64, 64, 128))
+        if INLINE_SUMMARY:
+            for tile in (16, 32):
+                for history in (False, True):
+                    emit(None, b, b, decay, history, (tile, 1, 4, 2), compact=compact, forward_inputs=sources)
     _warm_reverse[device] = frozenset(_reverse_stream.device_caches[device.index][0])
     _warm[device] = frozenset(_stream_state.device_caches[device.index][0])
 
@@ -395,23 +430,38 @@ def _record_stream(device: torch.device, history: bool, tile: int, batch: int, l
     )
 
 
+@cache
+def _record_inline_summary(device: torch.device, batch: int, length: int) -> None:
+    logger.info(
+        "Lightning streamed the state operand from convolution on %s for %d x %d tokens.", device, batch, length
+    )
+
+
 class _StreamState(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, b, c, edge, decay, left, pb, pc, training, tile, compact, inputs):
+    def forward(
+        ctx, b, c, edge, decay, left, pb, pc, training, tile, compact, inputs, retain=False, forward_inputs=None
+    ):
         device = decay.device
         batch, _, chunks = decay.shape
-        if device not in _warm or not _warm[device] or left.requires_grad:
+        if device not in _warm or not _warm[device] or (left is not None and left.requires_grad):
             raise RuntimeError("The ordered state scan requires a warmed device and prepared operands.")
         u, v = _state_operand(b, pb), _state_operand(c, pc)
-        if edge.dtype != torch.bfloat16 or edge.shape != left.shape or edge.device != device:
+        if edge.dtype != torch.bfloat16 or edge.shape != (batch * chunks * 8, 512, 128) or edge.device != device:
             raise ValueError("Expected a BF16 state-product relay.")
-        out, carried, packed = emit(left, u, v, decay, training, (tile, 1, 4, 2), compact=compact)
+        if forward_inputs is not None and training and inputs is None:
+            raise ValueError("An unmaterialized state operand requires the original inputs in backward.")
+        out, carried, packed = emit(
+            left, u, v, decay, training or retain, (tile, 1, 4, 2), compact=compact, forward_inputs=forward_inputs
+        )
         if frozenset(_stream_state.device_caches[device.index][0]) != _warm[device]:
             raise RuntimeError("New stream-state signature after load.")
         _record_stream(device, training, tile, batch, chunks * 128)
+        if forward_inputs is not None:
+            _record_inline_summary(device, batch, chunks * 128)
         raw = out.reshape(batch, chunks, 8, 128, 8, 64).transpose(2, 3)
         if not training:
-            return raw, None
+            return (raw, None, packed) if retain else (raw, None)
         ctx.set_materialize_grads(False)
         if inputs is not None:
             if not compact or carried is not None:
@@ -451,7 +501,7 @@ class _StreamState(torch.autograd.Function):
         _record_reverse(device, batch, chunks * 128, tile)
         if inputs:
             db, ds = _inline_basis(inputs, summary)
-            return db, dc, ds, dd, None, None, None, None, None, None, None
+            return db, dc, ds, dd, None, None, None, None, None, None, None, None, None
         state = SimpleNamespace(
             saved_tensors=(left, u, None, None),
             groups=8,
@@ -460,14 +510,18 @@ class _StreamState(torch.autograd.Function):
             relay=True,
         )
         db, _, _, ds, _, _ = _MambaStateSummaryWithBF16Adjoint.backward(state, None, summary)
-        return db, dc, ds, dd, None, None, None, None, None, None, None
+        return db, dc, ds, dd, None, None, None, None, None, None, None, None, None
 
 
-def mamba_stream_state(b, c, edge, decay, left, pb, pc, *, compact=False, inputs=None):
+def mamba_stream_state(
+    b, c, edge, decay, left, pb, pc, *, compact=False, inputs=None, retain=False, forward_inputs=None
+):
     """Stream the packed state products only for a zero initial state and norm-only consumer."""
     training = torch.is_grad_enabled()
     batch, _, chunks = decay.shape
     tile = 16 if training and batch == 1 else 32
     if (inputs is not None) != (training and SCAN_INPUTS):
         raise RuntimeError("Inconsistent Lightning state source policy.")
-    return _StreamState.apply(b, c, edge, decay, left, pb, pc, training, tile, compact, inputs)
+    if retain and (training or not compact or not SCAN_INPUTS):
+        raise RuntimeError("Only the cold compact Lightning scan can retain carry history.")
+    return _StreamState.apply(b, c, edge, decay, left, pb, pc, training, tile, compact, inputs, retain, forward_inputs)

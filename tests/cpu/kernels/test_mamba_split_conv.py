@@ -88,5 +88,36 @@ def test_split_conv_backward_rejects_incomplete_or_misaligned_rows(monkeypatch):
             split._launch(x, w, b, [*grads[:2], invalid, *grads[3:]])
 
 
+def test_gate_lands_once_in_private_projection(monkeypatch):
+    z, weight, bias = _inputs()
+    monkeypatch.setattr(split, "GATE_VIEW", True)
+    monkeypatch.setattr(split, "_warmed", {z.device})
+    z.requires_grad_()
+    parts = split.projected_conv(z, weight, bias, _convolve)
+    grads = [split.gate_gradient(parts[0]).fill_(7)]
+    grads.extend(torch.full_like(x, i + 1, memory_format=torch.contiguous_format) for i, x in enumerate(parts[1:]))
+    owner = grads[0]._base
+    assert owner is not None and owner.shape == z.shape
+    assert owner.data_ptr() != z.data_ptr()
+    for wrong in (grads[0].contiguous(), z.detach()[..., :4096], torch.empty_like(z)[..., :4096], owner[..., 1:4097]):
+        with pytest.raises(RuntimeError, match="original gate view"):
+            split._destination(wrong, 2, 128)
+
+    class Launch:
+        def __getitem__(self, grid):
+            assert grid == (8, 25, 2)
+
+            def apply(x, w, offset, gate, h, b, c, d, out, length, rows, width, **opts):
+                assert gate is None and out is owner
+                out[..., 4096:].copy_(torch.cat((h, b, c, d), dim=-1))
+
+            return apply
+
+    monkeypatch.setattr(split, "_projected_dx", Launch())
+    (observed,) = torch.autograd.grad(parts, z, grads)
+    assert observed.data_ptr() == owner.data_ptr()
+    assert torch.equal(observed, torch.cat(grads, -1))
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

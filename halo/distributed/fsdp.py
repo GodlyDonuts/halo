@@ -495,39 +495,6 @@ def _start_replicas_identical(model: nn.Module, dp_mesh: DeviceMesh, replicated:
     return broadcast
 
 
-def apply_adapter_root_fsdp2(model: nn.Module, dp_size: int, ignored_params: list[nn.Parameter]) -> None:
-    """COLLECTIVE. Replicate frozen dense weights once and shard the trainable BF16 adapters as one ZeRO-2 unit."""
-    _require_single_device_params(model)
-    mesh = build_dp_mesh(dp_size, dp_replicate_size=1, dp_group=None)
-    excluded = IdentityParamSet(ignored_params)
-    frozen = [p for p in model.parameters() if not p.requires_grad and p not in excluded]
-    trainable = [p for p in model.parameters() if p.requires_grad and p not in excluded]
-    if not frozen or not trainable or any(p.dtype != torch.bfloat16 for p in (*frozen, *trainable)):
-        raise ValueError("The adapter-only root requires a BF16 backbone with BF16 adapters.")
-    # A frozen replica must start identical on every rank. EP parameters include different
-    # expert shards on each rank, so they never enter this broadcast.
-    count = _start_replicas_identical(model, mesh, IdentityParamSet(frozen))
-    if count != len(frozen):
-        raise RuntimeError("Incomplete frozen parameter broadcast for the adapter root.")
-    fully_shard(
-        model,
-        mesh=mesh,
-        mp_policy=mixed_precision_policy(torch.bfloat16, fp32_reduce=True, cast_forward_inputs=True),
-        reshard_after_forward=False,
-        ignored_params=IdentityParamSet((*ignored_params, *frozen)),
-    )
-    groups = fsdp2_param_groups(model)
-    if len(groups) != 1 or len(groups[0].fsdp_params) != len(trainable):
-        raise RuntimeError("The FSDP2 adapter root lost trainable parameters.")
-    if is_global_main_process():
-        logger.info(
-            "FSDP2 adapter root sharded %d trainable elements in %d tensors and replicated %d frozen bytes once.",
-            sum(p.numel() for p in trainable),
-            len(trainable),
-            sum(p.numel() * p.element_size() for p in frozen),
-        )
-
-
 def apply_fsdp2_for_dp(
     model: nn.Module,
     dp_size: int,

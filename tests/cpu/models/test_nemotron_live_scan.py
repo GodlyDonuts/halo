@@ -113,15 +113,16 @@ def test_live_scan_rejects_partial_rebuild():
         frame.finish_scan()
 
 
-def test_inline_scan_keeps_only_the_shared_basis():
+@pytest.mark.parametrize("omit_summary", [False, True])
+def test_inline_scan_keeps_only_the_shared_basis(omit_summary):
     pool = _Queue()
     frame = live.LiveScan(pool, 0)
     x = torch.ones(pool.shape, dtype=torch.bfloat16)
     diag, summary, c = [torch.ones((2, 3, 8), dtype=torch.bfloat16) for _ in range(3)]
     with frame.capture():
         ticket = frame.pack(x[..., :8])
-        frame.prepare((), diag, summary, c, inline=True)
-        for t in (diag, summary):
+        frame.prepare((), diag, None if omit_summary else summary, c, inline=True)
+        for t in (diag,) if omit_summary else (diag, summary):
             with pytest.raises(RuntimeError, match="expanded input"):
                 frame.pack(t)
         first = frame.pack(c)

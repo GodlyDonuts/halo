@@ -13,7 +13,8 @@ from torch.distributed.tensor import DTensor
 
 from halo.distributed.mesh import MeshDim, dp_group, mesh_dim_names, tp_group
 from halo.hardware import current_device
-from halo.kernels.nemotron_clip import GUARDED_CLIP, guard_clip
+from halo.kernels.nemotron_clip import FOLD_NORM, GUARDED_CLIP, guard_clip, local_clip_norm
+from halo.runtime.ranks import get_global_world_size
 from halo.trainers.parallelism.ep_layers import require_ep_config
 
 
@@ -134,7 +135,20 @@ class GradientClippingMixin:
             if not params:
                 return torch.tensor(0.0, device=current_device())
             sync(params)
-            global_norm = self._compute_global_grad_norm(params)
+            folded = None
+            if FOLD_NORM:
+                if (
+                    not defer_to_optimizer
+                    or get_global_world_size() != 1
+                    or any(isinstance(p, DTensor) for p in params)
+                ):
+                    raise RuntimeError("Lightning norm folding needs unsharded local EP gradients on one rank.")
+                shards = local_grad_shards(params)
+                if not shards:
+                    return torch.zeros((), device=current_device(), dtype=torch.float32)
+                global_norm, folded = local_clip_norm(shards)
+            else:
+                global_norm = self._compute_global_grad_norm(params)
             # Device-resident: reading the norm back stalls the launch queue.
             if not is_clipping_enabled(max_norm):
                 return global_norm
@@ -142,7 +156,12 @@ class GradientClippingMixin:
             if deferred is not None:
                 deferred.defer_grad_scale(clip_coefficient(float(max_norm), global_norm))
             elif GUARDED_CLIP and defer_to_optimizer:
-                guard_clip(local_grad_shards(params), clip_coefficient(float(max_norm), global_norm), global_norm)
+                guard_clip(
+                    shards if folded is not None else local_grad_shards(params),
+                    clip_coefficient(float(max_norm), global_norm),
+                    global_norm,
+                    table=folded,
+                )
             else:
                 scale_shards_to_max_norm_(local_grad_shards(params), float(max_norm), global_norm)
             return global_norm

@@ -7,12 +7,18 @@ import torch
 from peft.tuners.lora.layer import Linear
 from torch import nn
 
-from halo.env import env_flag
-from halo.kernels.lowp.mamba_fp8 import DENSE_DTYPE
-from halo.kernels.mamba_lora_residual import MambaLoraInputAdjoint, MambaLoraResidual, is_mamba_lora_input_adjoint_warm
+from halo.env import env_flag, env_non_negative_int
+from halo.kernels.lowp.mamba_fp8 import DENSE_DTYPE, enabled_attention_product
+from halo.kernels.mamba_lora_residual import (
+    ATTENTION_MASK,
+    AttentionLoraInputAdjoint,
+    MambaLoraInputAdjoint,
+    MambaLoraResidual,
+    is_mamba_lora_input_adjoint_warm,
+)
 from halo.models.families.nemotron_attention_replay import LightningAttentionReplay
 from halo.models.families.nemotron_live_scan import install_live_scans
-from halo.models.families.nemotron_mamba_lora import _RankVariant
+from halo.models.families.nemotron_mamba_lora import _AttentionVariant, _RankVariant
 from halo.models.families.nemotron_projection_replay import (
     INPUT_COLUMNS,
     PROJECTION_SHAPES,
@@ -47,6 +53,13 @@ class _TerminalEdge(MambaLoraResidual):
         return base
 
 
+class _AttentionEdge(_TerminalEdge):
+    @staticmethod
+    def forward(ctx, base, hidden, adapter):
+        ctx.attention = True
+        return _TerminalEdge.forward(ctx, base, hidden, adapter)
+
+
 def _observed(module):
     return module._forward_hooks or module._forward_pre_hooks or module._backward_hooks or module._backward_pre_hooks
 
@@ -71,14 +84,23 @@ def _weights(layer, mamba, width=_IN, columns=_OUT):
         or not dropout.training
         or dropout.inplace
         or _observed(dropout)
-        or (type(layer.lora_variant.get(key)) is not _RankVariant if mamba else bool(layer.lora_variant))
+        or (
+            type(layer.lora_variant.get(key)) is not _RankVariant
+            if mamba
+            else (
+                type(layer.lora_variant.get(key)) is not _AttentionVariant
+                if ATTENTION_MASK
+                else bool(layer.lora_variant)
+            )
+        )
         or any(
             type(p) is not nn.Linear
             or p.bias is not None
             or _observed(p)
             or p.weight.shape != size
             or p.weight.requires_grad != trainable
-            or p.weight.dtype != (DENSE_DTYPE if mamba and not trainable else torch.bfloat16)
+            or p.weight.dtype
+            != (DENSE_DTYPE if not trainable and (mamba or enabled_attention_product(size)) else torch.bfloat16)
             or type(p.weight) is not nn.Parameter
             or not p.weight.is_contiguous()
             or p.weight.device != base.weight.device
@@ -187,6 +209,9 @@ def _bind(block, shape, record, attention):
         if mamba:
             base, latent = MambaLoraInputAdjoint.apply(flat.detach()[:, :_OUT], flat, frozen, a)
         else:
+            if ATTENTION_MASK:
+                base, latent = AttentionLoraInputAdjoint.apply(flat.detach()[:, :_OUT], flat, frozen, a)
+                return _AttentionEdge.apply(base, latent, b).view(*shape, _OUT)
             # Vanilla PEFT uses the original 3D dropout and its autograd edge.
             key = layer.active_adapters[0]
             base = _FrozenEdge.apply(flat, frozen)
@@ -339,6 +364,27 @@ def install_dense_adjoints(decoder, shape):
         ):
             raise RuntimeError("Unexpected checkpoint storage for long Lightning attention.")
         attention = LightningAttentionReplay(decoder, shape)
+    cap = env_non_negative_int("HALO_NEMOTRON_QAT_SCAN_MIB", 0)
+    spill = env_flag("HALO_NEMOTRON_QAT_SCAN_SPILL")
+    if spill and not (
+        resident and not live_scan and shape in ((1, 32768), (2, 16384)) and cap and attention is not None
+    ):
+        raise ValueError("Scan packet exchange requires full 32K checkpoint and attention replay.")
+    if cap:
+        # Three 4096-channel planes and the 1024-channel B and C bases.
+        per_layer = shape[0] * shape[1] * (3 * 4096 + 2 * 1024) * 2
+        layers = [b for b in dense if b.block_type == "linear_attention"]
+        count = min(len(layers), cap * 1024**2 // per_layer)
+        if (
+            not count
+            or not resident
+            or not env_flag("HALO_NEMOTRON_QAT_SCAN_INPUTS")
+            or any(not block.gradient_checkpointing or hasattr(block.mixer, "_keep_scan_packet") for block in layers)
+        ):
+            raise ValueError("Scan retention requires a complete, checkpointed Lightning mixer within budget.")
+        for block in layers[-count:]:
+            block.mixer._keep_scan_packet = True
+        logger.info("Lightning held %d compact Mamba packets totaling %d bytes.", count, count * per_layer)
     bindings = tuple(_bind(block, shape, record, attention) for block in dense)
     if len({id(binding) for _, _, binding, _ in bindings}) != len(dense):
         raise RuntimeError("Dense adjoints require distinct checkpoint scopes.")
@@ -355,6 +401,7 @@ def install_dense_adjoints(decoder, shape):
             shape,
             mixers[0].mixer.in_proj.base_layer.weight.device,
             resident=resident,
+            spill=spill,
         )
         inputs = tuple(_bind_input(b, shape, tape, i) for i, b in enumerate(mixers))
         if len({id(linear) for linear, _ in inputs}) != len(mixers):

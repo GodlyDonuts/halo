@@ -1,0 +1,86 @@
+{
+  "spine-1024x1-r": {
+    "control": "base-1024x1-r",
+    "one_pair": true,
+    "rate_ratio": 6.930968231802855,
+    "checks": {
+      "batch_digests": {
+        "pass": true,
+        "problems": []
+      },
+      "order": {
+        "pass": true,
+        "repeats": {}
+      },
+      "data": {
+        "pass": true,
+        "repeats": {}
+      },
+      "finite_loss": {
+        "pass": true,
+        "problems": []
+      },
+      "step1_loss": {
+        "head": [
+          1.1231439113616943
+        ],
+        "band": [
+          1.1129434704780579,
+          1.135427176952362
+        ],
+        "outside": [],
+        "pass": true
+      },
+      "loss_band": {
+        "pass": true,
+        "outside": []
+      }
+    },
+    "relative_mean_drift": 0.00033153419500409065,
+    "within_static_floor": true,
+    "loss_mean": "unscored, requires three runs per arm",
+    "noise": "unscored, requires repeats"
+  },
+  "spine2k-2048x1-r": {
+    "control": "base-2048x1-r",
+    "one_pair": true,
+    "rate_ratio": 3.867222311148434,
+    "checks": {
+      "batch_digests": {
+        "pass": true,
+        "problems": []
+      },
+      "order": {
+        "pass": true,
+        "repeats": {}
+      },
+      "data": {
+        "pass": true,
+        "repeats": {}
+      },
+      "finite_loss": {
+        "pass": true,
+        "problems": []
+      },
+      "step1_loss": {
+        "head": [
+          1.2418241500854492
+        ],
+        "band": [
+          1.2297675132751464,
+          1.2546113014221192
+        ],
+        "outside": [],
+        "pass": true
+      },
+      "loss_band": {
+        "pass": true,
+        "outside": []
+      }
+    },
+    "relative_mean_drift": 0.0004809810131407577,
+    "within_static_floor": true,
+    "loss_mean": "unscored, requires three runs per arm",
+    "noise": "unscored, requires repeats"
+  }
+}

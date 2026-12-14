@@ -487,16 +487,14 @@ def _note_paired(device):
     logger.info("Lightning used paired BF16 adapter dropout with full Philox products on %s.", device)
 
 
-def _launch_cold_a(source, order, clean, weight, offsets, threads, seed, offset, archive=None, *, intragraph=None, schedule=None):
-    local = schedule is not None
-    paired = _WIDE_PACKET or local
+def _launch_cold_a(source, order, clean, weight, offsets, threads, seed, offset, archive=None, *, intragraph=None):
     rows = source.size(0) if order is None else order.numel()
-    if paired and (archive is None or source.size(1) not in (1856, 2688) or threads != 132 * 2048):
+    if _WIDE_PACKET and (archive is None or source.size(1) not in (1856, 2688) or threads != 132 * 2048):
         raise ValueError("Paired Lightning dropout requires an H100 SXM and packed rank-32 mask storage.")
     result = source.new_empty((rows, 32))
-    prefix = schedule if local else routed_row_tile_ends(offsets)
+    prefix = routed_row_tile_ends(offsets)
     packet = offset // 4 if intragraph is None else offset
-    _cold_a_kernel[(triton.cdiv(rows, 64) + offsets.numel() - 1,)](
+    _cold_a_kernel[(triton.cdiv(rows, 64) + 127,)](
         source,
         order,
         clean,
@@ -514,11 +512,11 @@ def _launch_cold_a(source, order, clean, weight, offsets, threads, seed, offset,
         KEPT_PROBABILITY,
         SCALE,
         64,
-        64 if paired else 32,
-        offsets.numel(),
+        64 if _WIDE_PACKET else 32,
+        128,
         intragraph,
-        source.size(1) == 1856 if local else bool(JOINED_ROWS & 1 and order is None),
-        paired,
+        bool(JOINED_ROWS & 1 and order is None),
+        _WIDE_PACKET,
         enable_fp_fusion=False,
         num_warps=4,
         num_stages=3,
@@ -526,50 +524,6 @@ def _launch_cold_a(source, order, clean, weight, offsets, threads, seed, offset,
     if _WIDE_PACKET and rows > 64:
         _note_paired(source.device)
     return result
-
-
-@cache
-def _local_generator(device):
-    props = torch.cuda.get_device_properties(device)
-    if (
-        (props.major, props.minor, props.multi_processor_count, props.max_threads_per_multi_processor)
-        != (9, 0, 132, 2048)
-        or "H100" not in props.name
-        or triton.__version__ != "3.6.0"
-    ):
-        raise RuntimeError("Local packed dropout requires the pinned H100 SXM image.")
-    logger.info("Using rank-local packed Philox and fused rank-32 adapter adjoints on %s.", device)
-    return load_native_philox_reservation()
-
-
-def local_adapter(source, weight, offsets):
-    """Project sorted BF16 rows and archive one bit per element for both rank-local adjoints."""
-    rows, width = source.shape
-    if (
-        width not in (2688, 1856)
-        or not 0 < source.numel() < 1 << 31
-        or weight.shape != (16, width, 32)
-        or offsets.shape != (16,)
-        or source.dtype != torch.bfloat16
-        or weight.dtype != torch.bfloat16
-        or offsets.dtype != torch.int32
-        or source.device.type != "cuda"
-        or any(t.device != source.device or not t.is_contiguous() or t.data_ptr() % 16 for t in (source, weight, offsets))
-        or torch.cuda.is_current_stream_capturing()
-    ):
-        raise RuntimeError("Expected native sorted aligned BF16 Lightning rows on one eager EP8 rank.")
-    reserve = _local_generator(source.device)
-    threads = 132 * 2048
-    # Before the grid saturates, each active lane owns a single eight-value packet.
-    advance = triton.cdiv(source.numel(), 4 * threads) * 4
-    schedule = routed_row_tile_ends(offsets, sorted_experts=True)
-    bits = torch.empty((rows, width // 8), dtype=torch.uint8, device=source.device)
-    activated = torch.empty_like(source) if width == 1856 else None
-    seed, offset = reserve_native_philox(reserve, source.device.index, advance)
-    hidden = _launch_cold_a(
-        source, None, activated, weight, offsets, threads, seed, offset, bits, schedule=schedule
-    )
-    return source if activated is None else activated, hidden, bits, schedule
 
 
 _graph_reservations = {}
@@ -608,7 +562,7 @@ def graph_adapter(source, order, weight, offsets):
     width = 1856 if order is None else 2688
     if (
         device not in _graph_reservations
-        or rows not in (12288, 24576)
+        or rows not in (6144, 12288, 24576)
         or source.shape != (rows if order is None else rows // 6, width)
         or source.dtype != torch.bfloat16
         or weight.dtype != source.dtype
