@@ -2,7 +2,9 @@
 
 Eleven custom EP1 layouts reached **27,490.05 tokens/s/GPU** by geometric mean, up from **6,265.01** or **4.3878×** stock. The median-step ratio was **4.3450×**. The same physical 700 W H100 SXM ran both sides of every layout. [Complete results and logs](evidence/h100/results.md) · [Unrounded results](evidence/h100/timings.json)
 
-![Whole-step speedups and recorded loss changes across the eleven H100 SXM layouts](evidence/h100/steps.png)
+![Throughput relative to stock at eleven H100 layouts](ep1-layout.png)
+
+[Step times and loss changes by layout](evidence/h100/steps.png)
 
 ## Workload and change
 
@@ -16,11 +18,21 @@ Open [the manifest](../../submission.yaml) and run its literal command from a cl
 
 The representative 4K × 4 pair took 86.069303741 s for stock and 79.259144901 s for the candidate with caches populated. A separate cached rehearsal used fresh Git checkouts and the checksummed launcher. Empty-cache download time remains unmeasured. The longest grid pair took 311.70 s. All 22 grid commands together took 1,949.78 s. [Clean-checkout receipts](evidence/h100/clean.tar.gz) · [Launchers and hashes](evidence/h100/launches.tar.gz)
 
+The [public reproduction pair](evidence/h100/public-check.tar.gz) fetched the launcher over HTTPS with the model and rows already cached. Clean Git checkouts ran stock and the submitted runtime at 2,141.96 and 483.03 ms per update. The resulting 4.4344× cross-check is outside the eleven-point mean.
+
 ## Parity and scope
 
 Every primary point is a single pair under the organizer FAQ guidance. The standard multi-repeat scorer declines one pair. The eleven pairs passed all applicable one-pair checks, including exact batch digests and optimizer counters. Across updates 2–12, the largest absolute mean loss change was 0.3503214% at 2K × 9. The average recorded gradient norm rose most at 2K × 1, by 26.28%. The same stock run contains a 647 ms eighth update. The table includes the median for each point and exposes the timing variance within the measured window. Repeat variability and convergence remain unmeasured. [Raw records](evidence/h100/results.md) · [Focused GPU tests](evidence/h100/gpu-tests.tar.gz)
 
-The [separate EP8 experiments](evidence/ep8/README.md) replay local MoE and Mamba graphs across eight GPUs at 1K and 2K. The [earlier EP8 branch](https://github.com/GodlyDonuts/halo/commit/2da8735889f4c49ba9c5691450b2969c8d9e3b79) documents an 8K comparison. Each of these uses a different runtime. Only the eleven single-H100 EP1 pairs enter our mean.
+## Eight H100s
+
+The [EP8 report](evidence/ep8/README.md) covers the official LoRA row at six sequence lengths, batch one on each rank. It includes fresh pair commands, each source overlay, the other tested variants and the run logs. At 4K, the IPC path reached 2.9904×. At 8K, it reached 2.7937× while the Mamba and shared graphs reached 3.2414×. The [earlier EP8 branch](https://github.com/GodlyDonuts/halo/commit/2da8735889f4c49ba9c5691450b2969c8d9e3b79) documents a separate 8K comparison.
+
+![EP8 throughput relative to stock by sequence length](evidence/ep8/ep8-layout.png)
+
+## Platforms used
+
+[Modal](evidence/modal/README.md) hosted six one-H200 experiments for Mamba validation and batch capacity. Sixteen training launches took 44.06 minutes of process time. The [launcher excerpt](evidence/modal/launcher-excerpt.py) shows the image, storage and GPU configuration. Spheron hosted the single-H100 measurements and eight-H100 work. Hugging Face provided the pinned model, training data and Space, and ran three earlier matched 8K pairs on an H200 through Jobs. GitHub hosts the source and evidence.
 
 ## Research references
 

@@ -1,0 +1,224 @@
+{
+  "completed_launches": 15,
+  "dataset": "HuggingFaceH4/ultrachat_200k",
+  "dataset_revision": "8049631c405ae6576f93f445c6b8166f76f5505a",
+  "groups": [
+    {
+      "batch_size": 1,
+      "experiment": "32k-batch1",
+      "hardware": "one NVIDIA H200",
+      "launches": [
+        {
+          "arm": "stock",
+          "exit_status": 0,
+          "seconds": 122.670331626,
+          "status": "complete",
+          "updates": 12
+        },
+        {
+          "arm": "epilogue",
+          "exit_status": 0,
+          "seconds": 89.48450265499997,
+          "status": "complete",
+          "updates": 12
+        }
+      ],
+      "measured_trainer_launch_seconds": 212.15483428099998,
+      "provider": "Modal",
+      "provider_identity_sha256": "fa3851a669c1a6c2f5eaa32e5cfb093402ba3fbd5fee3bd3f6bf153df32fb98a",
+      "sequence_tokens": 32768,
+      "source_receipt": "competition/optimization/evidence/rank32-h200-capacity/32k-batch1.json",
+      "source_receipt_sha256": "40b5bcd63fc56f705f6ee8bbf94a9a2bd9095b91856588c0a20079c3b783fdf8",
+      "steady_throughput_ratio": 1.325294569052356
+    },
+    {
+      "batch_size": 2,
+      "experiment": "32k-batch2",
+      "hardware": "one NVIDIA H200",
+      "launches": [
+        {
+          "arm": "stock",
+          "exit_status": 0,
+          "seconds": 167.168640078,
+          "status": "complete",
+          "updates": 12
+        },
+        {
+          "arm": "epilogue",
+          "exit_status": 0,
+          "seconds": 127.072255463,
+          "status": "complete",
+          "updates": 12
+        }
+      ],
+      "measured_trainer_launch_seconds": 294.240895541,
+      "provider": "Modal",
+      "provider_identity_sha256": "23d406a4f206c6a018f1d8b26250343a2ca49e8d0e73cb9df2c68b46a53a6cf8",
+      "sequence_tokens": 32768,
+      "source_receipt": "competition/optimization/evidence/rank32-h200-capacity/32k-batch2.json",
+      "source_receipt_sha256": "942ab26dbd67b016476079b2c2e0f3aa515bdd09ac8779250cf8a8b0b3cbd72b",
+      "steady_throughput_ratio": 1.3287532153700252
+    },
+    {
+      "batch_size": 3,
+      "experiment": "32k-batch3",
+      "hardware": "one NVIDIA H200",
+      "launches": [
+        {
+          "arm": "stock",
+          "exit_status": 0,
+          "seconds": 217.79184695000004,
+          "status": "complete",
+          "updates": 12
+        },
+        {
+          "arm": "epilogue",
+          "exit_status": 0,
+          "seconds": 164.50824078100004,
+          "status": "complete",
+          "updates": 12
+        }
+      ],
+      "measured_trainer_launch_seconds": 382.3000877310001,
+      "provider": "Modal",
+      "provider_identity_sha256": "9ea270652d5bd7538abdad38dbb4994004732fcaccad9782a95ce070a3a21b6a",
+      "sequence_tokens": 32768,
+      "source_receipt": "competition/optimization/evidence/rank32-h200-capacity/32k-batch3.json",
+      "source_receipt_sha256": "c8eb5d35003abf1c42a7b506d953b248dd7f452c5a3167f77686a8e6e8f8ab50",
+      "steady_throughput_ratio": 1.325176953449369
+    },
+    {
+      "batch_size": 4,
+      "experiment": "32k-batch4",
+      "hardware": "one NVIDIA H200",
+      "launches": [
+        {
+          "arm": "stock",
+          "exit_status": 1,
+          "seconds": 71.417948865,
+          "status": "out_of_memory",
+          "updates": 0
+        },
+        {
+          "arm": "epilogue",
+          "exit_status": 0,
+          "seconds": 205.13873193,
+          "status": "complete",
+          "updates": 12
+        }
+      ],
+      "measured_trainer_launch_seconds": 276.55668079500003,
+      "provider": "Modal",
+      "provider_identity_sha256": "f6234374f682a779718a60defd09fc9a4d2453f5fb60ddbbe74558748d62213d",
+      "sequence_tokens": 32768,
+      "source_receipt": "competition/optimization/evidence/rank32-h200-capacity/32k-batch4.json",
+      "source_receipt_sha256": "de493f43465f6850426e4745764d3f58ac63ea653dfacfc17e806526859bb611"
+    },
+    {
+      "batch_size": 3,
+      "experiment": "32k-batch3-compound",
+      "hardware": "one NVIDIA H200",
+      "launches": [
+        {
+          "arm": "stock",
+          "exit_status": 0,
+          "seconds": 213.59052886799998,
+          "status": "complete",
+          "updates": 12
+        },
+        {
+          "arm": "epilogue",
+          "exit_status": 0,
+          "seconds": 151.34198878299998,
+          "status": "complete",
+          "updates": 12
+        }
+      ],
+      "measured_trainer_launch_seconds": 364.93251765099996,
+      "provider": "Modal",
+      "provider_identity_sha256": "6d6fa1e1d68e3fedf3113cd4ff7f631ebd7e3ecc77f61b3d9db7b649a7f6cc1c",
+      "sequence_tokens": 32768,
+      "source_receipt": "competition/optimization/evidence/rank32-h200-capacity/32k-batch3-compound.json",
+      "source_receipt_sha256": "8b1ac6beccee3f0538b2c6f7fedbfe6ff4ecd6d0828cfc74e16917d0a3729196",
+      "steady_throughput_ratio": 1.4810586318685743
+    },
+    {
+      "batch_size": 3,
+      "experiment": "32k-batch3-compound-three-pairs",
+      "hardware": "one NVIDIA H200",
+      "launches": [
+        {
+          "arm": "stock",
+          "exit_status": 0,
+          "repeat": "repeat-0",
+          "seconds": 229.171875792,
+          "status": "complete",
+          "updates": 12
+        },
+        {
+          "arm": "stock",
+          "exit_status": 0,
+          "repeat": "repeat-1",
+          "seconds": 205.013845628,
+          "status": "complete",
+          "updates": 12
+        },
+        {
+          "arm": "stock",
+          "exit_status": 0,
+          "repeat": "repeat-2",
+          "seconds": 202.203705045,
+          "status": "complete",
+          "updates": 12
+        },
+        {
+          "arm": "epilogue-fused-bf16",
+          "exit_status": 0,
+          "repeat": "repeat-0",
+          "seconds": 168.508864415,
+          "status": "complete",
+          "updates": 12
+        },
+        {
+          "arm": "epilogue-fused-bf16",
+          "exit_status": 0,
+          "repeat": "repeat-1",
+          "seconds": 153.603322702,
+          "status": "complete",
+          "updates": 12
+        },
+        {
+          "arm": "epilogue-fused-bf16",
+          "exit_status": 0,
+          "repeat": "repeat-2",
+          "seconds": 155.133767536,
+          "status": "complete",
+          "updates": 12
+        }
+      ],
+      "measured_trainer_launch_seconds": 1113.635381118,
+      "provider": "Modal",
+      "provider_identity_sha256": "fe9626e6c07c66fa49c1635138813d16bc60c52b88cec736ea7c43003cfb4c71",
+      "sequence_tokens": 32768,
+      "source_receipt": "competition/optimization/evidence/rank32-compound-repeats-h200/result.json",
+      "source_receipt_sha256": "659cc43796d3f39d0dfd378a43841f4ecabcaba422383608a6cd215bfe939c64",
+      "steady_throughput_ratio": 1.4732356898018932
+    }
+  ],
+  "measured_trainer_launch_minutes": 44.063673285283336,
+  "measured_trainer_launch_seconds": 2643.820397117,
+  "modal_app_count": 6,
+  "model": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+  "model_revision": "a9904d24bcc1d289a1950fa9d2b978c47cf903b9",
+  "project": "opt-nemotron",
+  "rank": 32,
+  "scope": "Supplementary H200 SFT kernel validation and capacity measurements",
+  "source_path": "competition/optimization/rank32-sft/modal_capacity.py",
+  "source_revision": "99d5bcc715300e2bca2be5410563b0f3df3428a2",
+  "source_sha256": "191e267675fcd30233950c77dc6727541301ec39f5455d89e5660b4970fb0d66",
+  "split": "train_sft",
+  "stock_ooms": 1,
+  "successful_launch_minutes": 42.87337413753333,
+  "timer_scope": "Measured trainer launch-to-exit process time including model loading; no app setup, canonical data preparation, artifact collection or allocated GPU billing duration.",
+  "trainer_launches": 16
+}

@@ -16,9 +16,13 @@ On one H100 SXM, the geometric mean of complete-step throughput over [11 matched
 
 The largest absolute mean loss change was **0.3503214%** and the largest mean gradient-norm increase was **26.28%**. QAT changes arithmetic. These short runs measure step time and finite-step behavior.
 
+## Eight GPUs and partner work
+
+[EP8](optimization/sft-step-time/evidence/ep8/) reaches 6.9309× at 1K and 3.2414× at 8K, batch one per GPU. The six lengths use separate builds and do not enter the EP1 result. [Modal](optimization/sft-step-time/evidence/modal/) hosted the earlier Mamba and batch-capacity experiments.
+
 ## Reproduction
 
-The public fork branch is `submit/opt-nemotron`. Run the [manifest command](submission.yaml) from either clean checkout in the public Halo Hopper image. It selects 4K × 4. The [reproduction guide](optimization/sft-step-time/) describes the eleven layouts and archived checks. The earlier [EP8 work](https://github.com/GodlyDonuts/halo/commit/2da8735889f4c49ba9c5691450b2969c8d9e3b79) is a separate experiment.
+The public fork branch is `submit/opt-nemotron`. Run the [manifest command](submission.yaml) from either clean checkout in the public Halo Hopper image. It selects 4K × 4. The [reproduction guide](optimization/sft-step-time/) describes the eleven layouts and archived checks. The [public reproduction](optimization/sft-step-time/evidence/h100/public-check.tar.gz) reached 4.4344×.
 
 ## Reuse
 

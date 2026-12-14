@@ -1,3 +1,21 @@
+[![How far can I push one H100? Nemotron Lightning SFT field notes](competition/optimization/sft-step-time/field-notes.png)](https://huggingface.co/spaces/Godlydonuts/halo-nemotron-final)
+
+# Nemotron Lightning SFT
+
+[Interactive field notes](https://huggingface.co/spaces/Godlydonuts/halo-nemotron-final) · [Submission](competition/SUBMISSION.md) · [Reproduce](competition/submission.yaml) · [Raw measurements](competition/optimization/sft-step-time/evidence/h100/results.md) · [Modal experiments](competition/optimization/sft-step-time/evidence/modal/)
+
+I wanted to triple training speed on one H100. The hard part was making the gains survive the jump from a single short conversation to a batch that nearly filled the GPU. At 1K, launching the work mattered. At 32K, I had to decide which activations were worth keeping for backward.
+
+**One H100 SXM.** The same build averaged **4.3878×** by geometric mean across all eleven layouts. Each includes the optimizer update. The [clean public rerun](competition/optimization/sft-step-time/evidence/h100/public-check.tar.gz) measured **4.4344× at 4K × 4**. The [full table](competition/optimization/sft-step-time/evidence/h100/results.md) includes memory, losses, gradient norms and step timing. FP8 changes the math, and these short runs leave long-term convergence open.
+
+**Eight H100 SXMs.** I tested a different question on the official expert-parallel workload. How much of the communication and expert computation could run in a CUDA graph as tokens moved between experts on each update? At 1K the fastest variant reached **6.9309×**. Each length below comes from an individual build at batch one per GPU.
+
+[![Eight H100s, measured throughput ratios at six sequence lengths](competition/optimization/sft-step-time/evidence/ep8/ep8-layout.png)](competition/optimization/sft-step-time/evidence/ep8/)
+
+[Every EP8 comparison and its code](competition/optimization/sft-step-time/evidence/ep8/) · [Training method and reproduction guide](competition/optimization/sft-step-time/) · [Hardware and partner usage](competition/optimization/sft-step-time/#platforms-used)
+
+---
+
 <p align="center">
     <img src="/logo.png" height="100" alt="Halo logo: a white ring on black">
     <h3 align="center">Halo Competition</h3>

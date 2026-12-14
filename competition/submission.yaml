@@ -28,10 +28,10 @@ track: "opt-nemotron"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: []
+partner_tracks: ["modal"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Train Lightning rank-32 adapters on one H100 SXM"
+title: "Nemotron Lightning SFT on one H100 SXM with additional eight-GPU experiments"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
 description: "Native Halo E4M3 frozen weights, grouped expert projections, fused Mamba kernels and memory-aware replay reduce complete SFT update time."
@@ -153,8 +153,8 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: ""          # which partner platforms you used, and for what
-  url: ""           # where to look at what you built, for example a demo
+  used: "Modal ran six single-H200 SFT experiments on Nemotron Lightning for Mamba validation and 32K batch capacity. The 16 trainer launches totaled 2643.820397117 seconds of process time. Fifteen finished. The stock batch-four launch ran out of memory. These tests are separate from the H100 result."
+  url: "https://github.com/GodlyDonuts/halo/tree/submit/opt-nemotron/competition/optimization/sft-step-time/evidence/modal"
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -190,7 +190,7 @@ writeup: "https://huggingface.co/spaces/Godlydonuts/halo-nemotron-final"
                     # a "Platforms used" section.
 artifacts: ["competition/optimization/sft-step-time/evidence/"]
 agents: [{"name": "Codex", "model": "GPT-6"}]
-notes: "The geometric-mean speedup is 4.3878x. This custom EP1 grid has one pair per layout under the organizer FAQ guidance. The standard reference scorer requires more repeats. The representative 4096x4 command took at most 86.069303741 seconds with caches populated. The 22 grid commands took 1949.778877429 seconds in total. Each layout comparison fits within 30 minutes."
+notes: "The geometric-mean speedup is 4.3878x. This custom EP1 grid has one pair per layout under the organizer FAQ guidance. The standard reference scorer requires more repeats. The representative 4096x4 command took at most 86.069303741 seconds with caches populated. The 22 grid commands took 1949.778877429 seconds in total. Each layout comparison fits within 30 minutes. The separate eight-H100 experiments cover batch one from 1K through 32K. Their best measured ratios at successive lengths are 6.9309x, 4.6903x, 2.9904x, 3.2414x, 2.9825x, 2.4919x. Different experimental variants were used. The public 4K x 4 reproduction pair measured 4.4344x separately."
 limitations: "QAT changes arithmetic and the twelve-update diagnostic does not measure convergence. The largest absolute mean loss change was 0.3503214 percent, and the largest mean gradient-norm increase was 26.281 percent. The 2048x1 stock run includes an update-eight timing spike. Empty-cache model and data download timing is unmeasured."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
