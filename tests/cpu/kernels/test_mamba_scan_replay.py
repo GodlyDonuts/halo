@@ -62,3 +62,7 @@ def test_cache_rejects_changed_slot_and_invalid_operands():
         p.basis_c.add_(1)
     with pytest.raises(RuntimeError, match="modified"):
         ScanPacket.replay(state, *args(p))
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))
