@@ -5,6 +5,7 @@ import torch
 
 from halo.kernels import mamba_adapter_mask as masks
 from halo.kernels import mamba_lora_residual as residual
+from halo.kernels.lowp import mamba_fp8
 
 
 @pytest.mark.parametrize("rows", [1024, 2048, 4096, 8192, 16384, 17408, 18432, 32768])
@@ -101,10 +102,13 @@ def test_attention_output_uses_its_own_bf16_weight(monkeypatch):
     monkeypatch.setattr(residual, "dense_dropout", lambda x: (x, x.new_ones(x.shape, dtype=torch.bool)))
     monkeypatch.setattr(residual, "_lora_input_adjoint", lambda base, latent, a, mask: base + latent @ a)
 
-    def reject(*_args):
-        raise AssertionError("Used a Mamba bank for BF16 attention")
+    class NoBank:
+        def get(self, _key):
+            raise AssertionError("Used a frozen bank for BF16 attention")
 
-    monkeypatch.setattr(residual, "mamba_input_gradient", reject)
+    monkeypatch.setattr(mamba_fp8, "ATTENTION_QO", False)
+    monkeypatch.setattr(mamba_fp8, "enabled_mamba_product", lambda _shape: True)
+    monkeypatch.setattr(mamba_fp8, "_owners", NoBank())
     a = torch.zeros((32, 4096), dtype=torch.bfloat16, requires_grad=True)
     x = torch.ones((2, 4096), dtype=torch.bfloat16, requires_grad=True)
     w = torch.zeros((2688, 4096), dtype=torch.bfloat16)
