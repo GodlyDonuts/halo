@@ -223,12 +223,13 @@ def _prepare_scan_kernel(
     f = tl.arange(0, 64)
     h = tl.load(hidden + absolute[:, None] * 6144 + head * 64 + f[None, :]).to(tl.float32)
     dt = tl.load(step + batch * step_batch + position * step_token + head * step_head)
-    d = tl.load(rate + batch * rate_batch + head * rate_head + chunk * rate_chunk + t * rate_token)
     v = h * dt[:, None]
     owner = bc * 64 + head
     tl.store(diagonal + (owner * 128 + t[:, None]) * 64 + f[None, :], v.to(tl.bfloat16))
-    # The state product must use the unrounded v.
-    tl.store(summary + (owner * 64 + f[None, :]) * 128 + t[:, None], (v * d[:, None]).to(tl.bfloat16))
+    if summary is not None:
+        # The state product must use the unrounded v.
+        d = tl.load(rate + batch * rate_batch + head * rate_head + chunk * rate_chunk + t * rate_token)
+        tl.store(summary + (owner * 64 + f[None, :]) * 128 + t[:, None], (v * d[:, None]).to(tl.bfloat16))
     lane = tl.arange(0, 16)
     src = absolute[:, None] * 6144 + head * 16 + lane[None, :]
     dst = ((bc * 8 + head // 8) * 128 + t[:, None]) * 128 + (head % 8) * 16 + lane[None, :]
@@ -236,7 +237,7 @@ def _prepare_scan_kernel(
     tl.store(packed_c + dst, tl.load(c + src))
 
 
-def _prepare_scan(hidden, b, c, dt, decay):
+def _prepare_scan(hidden, b, c, dt, decay, *, inline_summary=False):
     batch, length, heads, width = hidden.shape
     chunks = length // 128
     if (
@@ -255,7 +256,7 @@ def _prepare_scan(hidden, b, c, dt, decay):
     ):
         raise ValueError("Expected aligned Lightning convolution slices and FP32 step and state decay.")
     diag = hidden.new_empty((batch, chunks, heads, 128, width))
-    summary = hidden.new_empty((batch * chunks * 8, 512, 128))
+    summary = None if inline_summary else hidden.new_empty((batch * chunks * 8, 512, 128))
     bp = hidden.new_empty((batch, chunks, 8, 128, 128))
     cp = torch.empty_like(bp)
     rows = 32
@@ -281,18 +282,20 @@ def _prepare_scan(hidden, b, c, dt, decay):
 
 class _MambaScalingWithStateRelay(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, hidden, dt, decay, residual_scale, b=None, c=None, compact=False):
+    def forward(ctx, hidden, dt, decay, residual_scale, b=None, c=None, compact=False, inline_summary=False):
         ctx.set_materialize_grads(False)
         if b is not None:
-            diag, summary, bp, cp = _prepare_scan(hidden, b, c, dt, decay)
-            ctx.mark_non_differentiable(diag, summary, bp, cp)
+            if inline_summary and not compact:
+                raise ValueError("Unmaterialized state operands require compact Lightning.")
+            diag, summary, bp, cp = _prepare_scan(hidden, b, c, dt, decay, inline_summary=inline_summary)
+            ctx.mark_non_differentiable(diag, bp, cp, *((summary,) if summary is not None else ()))
             ctx.save_for_backward(hidden, dt, decay, residual_scale, None, bp)
             edge = dt.new_empty
             scan_edge = hidden.new_empty if compact else edge
             return (
                 scan_edge(()).expand_as(hidden),
                 scan_edge(()).expand_as(hidden),
-                summary.new_empty(()).expand_as(summary),
+                hidden.new_empty(()).expand(bp.size(0) * bp.size(1) * bp.size(2), 512, 128),
                 edge(()).expand_as(b),
                 edge(()).expand_as(c),
                 diag,
@@ -352,13 +355,14 @@ class _MambaScalingWithStateRelay(torch.autograd.Function):
                 db.bfloat16() if db is not None else None,
                 dc.bfloat16() if dc is not None else None,
                 None,
+                None,
             )
         return result
 
 
-def prepare_mamba_scan(hidden, dt, decay, scale, b, c, *, compact=False):
+def prepare_mamba_scan(hidden, dt, decay, scale, b, c, *, compact=False, inline_summary=False):
     """Prepare BF16 scan operands and defer the state input product to the merged backward."""
-    return _MambaScalingWithStateRelay.apply(hidden, dt, decay, scale.detach(), b, c, compact)
+    return _MambaScalingWithStateRelay.apply(hidden, dt, decay, scale.detach(), b, c, compact, inline_summary)
 
 
 def scale_mamba_state_relay(

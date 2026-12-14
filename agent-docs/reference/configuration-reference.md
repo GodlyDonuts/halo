@@ -179,6 +179,7 @@ Read from the environment (not the YAML); set in the launch command / `.env`. To
 | `HALO_NEMOTRON_QAT_COMPACT_SCAN` | off | Reuse BF16 packed history and exchange BF16 scan tiles and adjoints in the single-rank Lightning QAT prefix path. |
 | `HALO_NEMOTRON_QAT_TURN_DX` | off | Compute the compact Lightning Mamba value gradient with features along the 64-row Hopper matrix tile. |
 | `HALO_NEMOTRON_QAT_SCAN_INPUTS` | off | Form both scaled Lightning scan operands inside the backward products on the single-Hopper compact QAT path. |
+| `HALO_NEMOTRON_QAT_INLINE_SUMMARY` | off | Form the BF16 state operand inside Lightning's forward recurrence. Requires the fixed-row Hopper compact scan and inline adjoints. The live scan queue still retains the shared C basis. |
 | `HALO_NEMOTRON_QAT_SHARED_DY` | off | Quantize the W2 output gradient once per token and apply each positive gate after the frozen contraction. Requires QAT ReLU² replay. |
 | `HALO_NEMOTRON_QAT_RANK_ALPHA` | off | Scale both rank-32 Mamba LoRA B gradients in the matrix products during Lightning QAT. Requires mode 3 and ordinary routed rank scaling. |
 | `HALO_NEMOTRON_QAT_FOLD_NORM` | 0 | Compute one FP32 sum of squares over the local Lightning gradient list and reuse its pointer table for clipping. Requires guarded clipping, unsharded BF16 parameters and one rank. |
