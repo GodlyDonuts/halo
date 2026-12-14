@@ -1,0 +1,17 @@
+{
+  "job": 1314154,
+  "source": "30bf30fbedd2c8b8658bce7f352168b688738036",
+  "base": "2e91de0e3aab1387d608845ecc3ec119c7924775",
+  "pass": true,
+  "speedup": 12.729738361667906,
+  "verdict_gain": 12.729738361667907,
+  "within_noise": false,
+  "seconds": {
+    "base": 57.7,
+    "head": 20.0
+  },
+  "tokens_per_second": {
+    "base": 2527899.4853733615,
+    "head": 32179499.053397838
+  }
+}

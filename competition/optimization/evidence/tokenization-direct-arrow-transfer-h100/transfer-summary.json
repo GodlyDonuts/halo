@@ -1,0 +1,87 @@
+{
+  "provider_job": 1314104,
+  "base_revision": "2e91de0e3aab1387d608845ecc3ec119c7924775",
+  "source_revision": "30bf30fbedd2c8b8658bce7f352168b688738036",
+  "exact": true,
+  "rows": 7500,
+  "tokens": 13026049,
+  "dataset_revision": "af9c13333eb981300149d5ca60a8e9d659b276b9",
+  "pairs_per_language": 1,
+  "languages": {
+    "arb_Arab": {
+      "matches": {
+        "sample": true,
+        "input_rows": true,
+        "tokenized_rows": true,
+        "total_tokens": true,
+        "tokenizer_sha256": true,
+        "exact_tokens_and_masks": true,
+        "packed_document_boundaries": true,
+        "tokenized_features": true,
+        "packed_features": true,
+        "cpus_pinned": true,
+        "workers": true
+      },
+      "rows": 2500,
+      "tokens": 7128864,
+      "token_and_mask_sha256": "8df4928a371a7876daa9177ef3526f87c84756cf8694a9622728cd55cf7786fa",
+      "packed_rows": 809,
+      "packed_sha256": "9a021a37455333c05c21c3235f539299d2bd0a74d516b7109b61d788521de712",
+      "tokenization_seconds": {
+        "base": 6.845,
+        "head": 1.6
+      },
+      "speedup": 4.276964958361302
+    },
+    "ces_Latn": {
+      "matches": {
+        "sample": true,
+        "input_rows": true,
+        "tokenized_rows": true,
+        "total_tokens": true,
+        "tokenizer_sha256": true,
+        "exact_tokens_and_masks": true,
+        "packed_document_boundaries": true,
+        "tokenized_features": true,
+        "packed_features": true,
+        "cpus_pinned": true,
+        "workers": true
+      },
+      "rows": 2500,
+      "tokens": 3015632,
+      "token_and_mask_sha256": "1d933b031ec3f1bd5d4fd44f1e4cfa23b803e04ff5993d8005698bd444c03488",
+      "packed_rows": 580,
+      "packed_sha256": "a02b3cf316bebbc5a1598245a772bcb482ca8ec18acc908ca9b16f893747c0d4",
+      "tokenization_seconds": {
+        "base": 3.957,
+        "head": 1.263
+      },
+      "speedup": 3.1341790106158447
+    },
+    "jpn_Jpan": {
+      "matches": {
+        "sample": true,
+        "input_rows": true,
+        "tokenized_rows": true,
+        "total_tokens": true,
+        "tokenizer_sha256": true,
+        "exact_tokens_and_masks": true,
+        "packed_document_boundaries": true,
+        "tokenized_features": true,
+        "packed_features": true,
+        "cpus_pinned": true,
+        "workers": true
+      },
+      "rows": 2500,
+      "tokens": 2881553,
+      "token_and_mask_sha256": "50474f3f813a995c04cb6c742ed215dbc63fe620a98ab58cf1064e357fc39274",
+      "packed_rows": 569,
+      "packed_sha256": "6acf0dc9b42f077fc4753249f2910f08467bfd3730d8af77188676d4207a8f98",
+      "tokenization_seconds": {
+        "base": 3.829,
+        "head": 1.352
+      },
+      "speedup": 2.8311135811532813
+    }
+  }
+}

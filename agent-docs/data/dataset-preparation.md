@@ -84,6 +84,8 @@ and last 64 rows raises when every label is `-100`.
 
 `--tokenizer_backend gigatoken`, from the optional extra `halo[gigatoken]`, encodes text to ids with the [gigatoken](https://github.com/marcelroed/gigatoken) Rust encoder, while chat templating and decoding stay on the model's tokenizer (`halo/model_loading/tokenizer_backend.py`). Tokenization ran about 6× faster on UltraChat 200K with Qwen3-0.6B. Token IDs are verified against the HF tokenizer at startup, and any divergence raises. VLM mode swaps the processor's inner tokenizer the same way, but image processing dominates there, so the gain is small. Training takes the same choice through its own `tokenizer_backend` field ([Configuration Reference](../reference/configuration-reference.md#commonscriptarguments)).
 
+Packed raw-text preprocessing can use the bulk Arrow encoder with the validated Nemotron 3.5 Lightning tokenizer on the pinned image. The encoder reads Arrow UTF-8 buffers and returns token IDs and attention masks for the existing packer. Rows keep their original order and document boundaries. A different tokenizer configuration or encoder version selects the existing Hugging Face path. The Hugging Face encoder also handles documents containing Unicode characters whose regex classes differ between the pinned encoders. The bulk map uses up to eight workers within the configured preprocessing limit. During a single-rank scratch bake with fork workers, each worker writes its contiguous output shard directly as an Arrow stream. The bake joins the shards in input order and deletes them with the other scratch files. Other runs use the existing coordinated map.
+
 With `--train_on_completions_only` the completion-only `labels` are baked into the saved dataset under the span policy the artifact's own runtime collator applies (`mask_batch_to_completion_spans`): marker tokens trained, each turn's terminator bounded by the next marker start and the next turn of another role, and a span restarting after a block the template writes into the model's own turn (Gemma 4's tool reply, [Collators](collators.md#eos-pad-and-the-response-template)).
 
 That is `PADDED_SPAN_POLICY` (no end-of-sequence fallback), and `PACKED_SPAN_POLICY` under `--pack_sequences`, where a turn with no terminator anywhere, and no other role's turn after it, ends at the sequence end. Preprocessed and runtime training therefore see identical loss masks, image tokens included (masked after the span refill on both paths).
@@ -271,7 +273,12 @@ copies, plus the baked dataset for an S3 or Hub output. The directory is named a
 output first removes the copies a killed bake left there. Completion-only labels are stored at the integer
 width of `input_ids` (`int32`).
 
-A map's callable is pickled once per map, not per worker task (`_PickledOnceCallable`,
+In raw-text mode, each map worker sends batches of documents to a fast Hugging Face tokenizer. On the generic Rust
+backend, the worker skips character offsets when padding, truncation, and special-token settings match the raw-text
+encode. Arrow filters the resulting masks directly, so rejected-row filtering does not convert token lists to Python.
+Truncation, the per-document EOS, and row admission follow the single-document rules.
+
+Halo normally pickles a map's callable once (`_PickledOnceCallable`,
 `halo/data/pipeline/coordinated_map.py`), so a 190-worker bake of `HuggingFaceH4/ultrachat_200k` takes 69 s as chat
 rows and 50 s as packed text.
 

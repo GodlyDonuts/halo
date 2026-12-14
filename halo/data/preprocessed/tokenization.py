@@ -5,6 +5,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+import pyarrow as pa
 import torch
 from datasets import Dataset, Features
 from jinja2 import TemplateError
@@ -21,7 +22,13 @@ from halo.data.completion_spans import (
     resolve_span_bounds,
 )
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS, reject_unsupported_media_parts, resolve_json_value
-from halo.data.pipeline.coordinated_map import coordinated_filter, coordinated_map, resolve_map_num_proc
+from halo.data.pipeline.bulk_text import build_bulk_text_batch
+from halo.data.pipeline.coordinated_map import (
+    coordinated_arrow_text_map,
+    coordinated_filter,
+    coordinated_map,
+    resolve_map_num_proc,
+)
 from halo.data.pipeline.rejected_rows import is_valid_example, report_rejected_rows
 from halo.data.pipeline.text_rows import build_chat_row_processor, build_text_row_processor, text_render_kwargs
 from halo.data.pipeline.vlm_rows import build_vlm_history
@@ -214,6 +221,39 @@ def _bake_labels(
     )
 
 
+def _tokenize_bulk_text(
+    dataset: Dataset, tokenizer: PreTrainedTokenizer, config: PreprocessingConfig, split_name: str
+) -> Dataset | None:
+    """Use the validated bulk encoder for unpacked Arrow rows headed for the text packer."""
+    if (
+        config.mode != "text"
+        or config.tokenizer_backend != "hf"
+        or not config.pack_sequences
+        or config.train_on_completions_only
+        or config.text_field not in dataset.column_names
+        or not pa.types.is_string(dataset.data.schema.field(config.text_field).type)
+        or dataset.format["type"] is not None
+    ):
+        return None
+    eos_id = tokenizer.eos_token_id if config.append_eos else None
+    encode = build_bulk_text_batch(tokenizer, config.text_field, eos_id)
+    if encode is None:
+        return None
+    tokenized = coordinated_arrow_text_map(
+        dataset.with_format("arrow"),
+        encode,
+        schema=pa.schema({"input_ids": pa.list_(pa.int32()), "attention_mask": pa.list_(pa.int8())}),
+        batch_size=1024,
+        desc=f"tokenizing {split_name} with bulk BPE",
+        num_proc=min(8, resolve_map_num_proc(config.num_proc)),
+        cache_key_extras={"bulk_bpe": True, "text_field": config.text_field, "eos_token_id": eos_id},
+    )
+    if len(dataset) and not len(tokenized):
+        raise ValueError(f"Every example in the '{split_name}' split was dropped during tokenization.")
+    report_rejected_rows(len(dataset), len(tokenized), f"tokenization of '{split_name}'")
+    return tokenized.with_format(None)
+
+
 def tokenize_dataset(
     dataset: Dataset,
     tokenizer: PreTrainedTokenizer,
@@ -231,6 +271,9 @@ def tokenize_dataset(
         eos_token_ids = resolve_label_eos_token_ids(config, tokenizer)
 
     logger.info(f"Tokenizing {split_name} split ({len(dataset)} examples)...")
+    bulk = _tokenize_bulk_text(dataset, tokenizer, config, split_name)
+    if bulk is not None:
+        return bulk
     tokenized = coordinated_map(
         dataset,
         _row_processor(config, tokenizer, eos_token_ids),

@@ -1,0 +1,119 @@
+{
+  "backend_sha256": "09cb931bc995f3c3241983c8f224d7a0ba02a985f529216f32ebc1866f8d6ae1",
+  "candidate": [
+    "9820fe88b4b8e7ded13e88982ac91c6c8f7ec330",
+    "2e3d6e44eb8c646c460e3c12de31e0c6dd21554e"
+  ],
+  "elapsed_seconds": 58.70652730599977,
+  "model": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+  "model_revision": "a9904d24bcc1d289a1950fa9d2b978c47cf903b9",
+  "passed": true,
+  "results": [
+    {
+      "append_eos": false,
+      "bulk_rows": 1112064,
+      "bulk_sha256": "cdc689be303677ef189c391a275fb3d6e3ece64644a5f35d9cf399eafd23a524",
+      "examples": [],
+      "input_rows": 1112064,
+      "label": "scalar_between_ascii_letters",
+      "mismatched_batches": 0,
+      "stock_rows": 1112064,
+      "stock_sha256": "cdc689be303677ef189c391a275fb3d6e3ece64644a5f35d9cf399eafd23a524"
+    },
+    {
+      "append_eos": true,
+      "bulk_rows": 1112064,
+      "bulk_sha256": "d989208f665f51abe199750b9b81b4c088909be95f90923720bfc4fbace89bec",
+      "examples": [],
+      "input_rows": 1112064,
+      "label": "scalar_after_space_before_digit",
+      "mismatched_batches": 0,
+      "stock_rows": 1112064,
+      "stock_sha256": "d989208f665f51abe199750b9b81b4c088909be95f90923720bfc4fbace89bec"
+    },
+    {
+      "append_eos": false,
+      "bulk_rows": 23008,
+      "bulk_sha256": "a9739abded2688f598c845cfbdad697bb2b2181ec78d243fb3dfdf8b8d9fd18c",
+      "examples": [],
+      "input_rows": 23010,
+      "label": "mixed_text",
+      "mismatched_batches": 0,
+      "stock_rows": 23008,
+      "stock_sha256": "a9739abded2688f598c845cfbdad697bb2b2181ec78d243fb3dfdf8b8d9fd18c"
+    },
+    {
+      "append_eos": true,
+      "bulk_rows": 23008,
+      "bulk_sha256": "1e85e7e3504c48063f6c7952ee6a6e4fff117ab4249e4193d54e4e3f9d20acdf",
+      "examples": [],
+      "input_rows": 23010,
+      "label": "mixed_text",
+      "mismatched_batches": 0,
+      "stock_rows": 23008,
+      "stock_sha256": "1e85e7e3504c48063f6c7952ee6a6e4fff117ab4249e4193d54e4e3f9d20acdf"
+    },
+    {
+      "append_eos": false,
+      "bulk_rows": 16184,
+      "bulk_sha256": "8661a3d0c5d1dd6866cf09436817019d5100a3a4acaac65113b93683dc74557a",
+      "examples": [],
+      "input_rows": 16184,
+      "label": "simd_and_pretoken_boundaries",
+      "mismatched_batches": 0,
+      "stock_rows": 16184,
+      "stock_sha256": "8661a3d0c5d1dd6866cf09436817019d5100a3a4acaac65113b93683dc74557a"
+    },
+    {
+      "append_eos": true,
+      "bulk_rows": 16184,
+      "bulk_sha256": "01e5be5574544c5b5a04549e21922189bc8b64cf3616ffb988c78692b0f98f86",
+      "examples": [],
+      "input_rows": 16184,
+      "label": "simd_and_pretoken_boundaries",
+      "mismatched_batches": 0,
+      "stock_rows": 16184,
+      "stock_sha256": "01e5be5574544c5b5a04549e21922189bc8b64cf3616ffb988c78692b0f98f86"
+    },
+    {
+      "append_eos": true,
+      "bulk_rows": 4,
+      "bulk_sha256": "b6e44fc9291ce817daf94dc4654ea2bdf74635f8071076d3f91ec1a11307b344",
+      "examples": [],
+      "input_rows": 4,
+      "label": "all_rows_stock",
+      "mismatched_batches": 0,
+      "stock_rows": 4,
+      "stock_sha256": "b6e44fc9291ce817daf94dc4654ea2bdf74635f8071076d3f91ec1a11307b344"
+    },
+    {
+      "append_eos": false,
+      "bulk_rows": 10,
+      "bulk_sha256": "f0e57cff1784b00384a11536297189e54e57582d36f3ac95158dba06dd05070e",
+      "examples": [],
+      "input_rows": 12,
+      "label": "alternating_encoders",
+      "mismatched_batches": 0,
+      "stock_rows": 10,
+      "stock_sha256": "f0e57cff1784b00384a11536297189e54e57582d36f3ac95158dba06dd05070e"
+    },
+    {
+      "append_eos": true,
+      "bulk_rows": 0,
+      "bulk_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "examples": [],
+      "input_rows": 2,
+      "label": "no_usable_rows",
+      "mismatched_batches": 0,
+      "stock_rows": 0,
+      "stock_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "versions": {
+    "awkward": "2.12.0",
+    "gigatoken": "0.9.0",
+    "pyarrow": "24.0.0",
+    "tokenizers": "0.23.1",
+    "transformers": "5.24.1"
+  }
+}
